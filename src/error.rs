@@ -20,6 +20,15 @@ pub enum Error {
         message: String,
         source: Option<Box<dyn std::error::Error + Send + Sync>>,
     },
+    /// An HTTP failure status, mirroring Python's `HTTPError` so callers can
+    /// branch on the status code. `body` is the response body only — request
+    /// bodies and headers (account numbers, tokens, passwords) are never
+    /// included, and the display truncates it like the Python original.
+    Http {
+        status: u16,
+        url: String,
+        body: String,
+    },
 }
 
 impl Error {
@@ -49,6 +58,14 @@ impl Error {
     pub fn is_user_error(&self) -> bool {
         matches!(self, Error::User(_))
     }
+
+    /// The HTTP status code when this is an `Error::Http`.
+    pub fn http_status(&self) -> Option<u16> {
+        match self {
+            Error::Http { status, .. } => Some(*status),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for Error {
@@ -63,6 +80,11 @@ impl fmt::Display for Error {
                 message,
                 source: None,
             } => write!(f, "{message}"),
+            Error::Http { status, url, body } => write!(
+                f,
+                "HTTP {status} for {url}: {}",
+                body.chars().take(400).collect::<String>()
+            ),
         }
     }
 }

@@ -4,7 +4,7 @@
 //! negotiation failure, and credential scrubbing.
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener};
 use std::time::Duration;
 
 use surgechain::nodemaven;
@@ -25,7 +25,10 @@ struct Report {
     port: u16,
 }
 
-fn spawn_server(behavior: Behavior, body: &'static str) -> (SocketAddr, std::thread::JoinHandle<Report>) {
+fn spawn_server(
+    behavior: Behavior,
+    body: &'static str,
+) -> (SocketAddr, std::thread::JoinHandle<Report>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let h = std::thread::spawn(move || {
@@ -43,7 +46,10 @@ fn spawn_server(behavior: Behavior, body: &'static str) -> (SocketAddr, std::thr
             s.write_all(&[5, 0xFF]).unwrap();
             return rep;
         }
-        assert!(methods.contains(&2), "client must offer username/password auth");
+        assert!(
+            methods.contains(&2),
+            "client must offer username/password auth"
+        );
         s.write_all(&[5, 2]).unwrap();
 
         // Username/password subnegotiation: [01, ulen, u, plen, p]
@@ -131,7 +137,8 @@ fn check(addr: SocketAddr, user: &str, pass: &str) -> nodemaven::CheckResult {
     )
 }
 
-const BODY: &str = r#"{"ip":"203.0.113.7","country":"NO","region":"Oslo","city":"Oslo","org":"AS123 Example"}"#;
+const BODY: &str =
+    r#"{"ip":"203.0.113.7","country":"NO","region":"Oslo","city":"Oslo","org":"AS123 Example"}"#;
 
 #[test]
 fn auth_and_connect_succeed_and_the_egress_ip_is_reported() {
@@ -145,7 +152,10 @@ fn auth_and_connect_succeed_and_the_egress_ip_is_reported() {
     assert!(res.ok, "{:?}", res.detail);
     assert_eq!(res.ip.as_deref(), Some("203.0.113.7"));
     let d = res.detail.unwrap();
-    assert!(d.contains("NO") && d.contains("Oslo") && d.contains("AS123 Example"), "{d}");
+    assert!(
+        d.contains("NO") && d.contains("Oslo") && d.contains("AS123 Example"),
+        "{d}"
+    );
 }
 
 #[test]
