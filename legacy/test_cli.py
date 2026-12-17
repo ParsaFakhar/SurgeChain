@@ -90,8 +90,8 @@ def run(argv):
     return code, out.getvalue(), err.getvalue()
 
 
-COMMON = ["--state-dir", str(STATE), "--nm-user", "jams@2gmailcom",
-          "--nm-pass", "5pvkn8yvqc"]
+COMMON = ["--state-dir", str(STATE), "--nm-user", "user@example.com",
+          "--nm-pass", "test-password"]
 
 code, out, err = run(["setup", "--dry-run", "--relay-cache", str(CACHE),
                       "--location", "Norway/Oslo", "--conf", str(CONF),
@@ -103,7 +103,7 @@ check("old profile backed up",
       any(p.read_text().startswith("[General]\nloglevel = notify")
           for p in TMP.glob("Test.conf.bak-*")), True)
 check("residential username in the conf",
-      "jams@2gmailcom-country-no-city-oslo-sid-abc1234567890-filter-medium" in conf, True)
+      "user@example.com-country-no-city-oslo-sid-abc1234567890-filter-medium" in conf, True)
 check("policy renamed to the country", "NodeMaven-NO = socks5" in conf, True)
 check("chrome rule follows the rename",
       "PROCESS-NAME,/Applications/Google Chrome.app/,NodeMaven-NO,include-children" in conf, True)
@@ -184,7 +184,7 @@ master, slave = pty.openpty()
 old_stdin = sys.stdin
 sys.stdin = os.fdopen(slave, "r")
 real_input, real_getpass = builtins.input, getpass.getpass
-answers = iter(["Norway/Oslo", "jams@2gmailcom"])
+answers = iter(["Norway/Oslo", "user@example.com"])
 seen_prompts = []
 
 
@@ -194,7 +194,7 @@ def fake_input(prompt=""):
 
 
 builtins.input = fake_input
-getpass.getpass = lambda prompt="": "5pvkn8yvqc"
+getpass.getpass = lambda prompt="": "test-password"
 CONF2 = TMP / "Interactive.conf"
 code, out, err = run(["setup", "--dry-run", "--relay-cache", str(CACHE),
                       "--state-dir", str(TMP / "s4"), "--conf", str(CONF2),

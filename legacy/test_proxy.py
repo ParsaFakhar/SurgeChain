@@ -283,9 +283,9 @@ except ValueError as exc:
     check("unsupported proxy scheme rejected", "unsupported proxy scheme" in str(exc), True)
 
 # ── NodeMaven check: SOCKS5 auth + CONNECT + TLS + JSON ─────────────────
-NM_USER = "jams@2gmailcom-country-no-sid-abc1234567890-filter-medium"
-socks.user, socks.password = NM_USER, "5pvkn8yvqc"
-res = sc.check_nodemaven(NM_USER, "5pvkn8yvqc", "127.0.0.1", socks.port, timeout=15)
+NM_USER = "user@example.com-country-no-sid-abc1234567890-filter-medium"
+socks.user, socks.password = NM_USER, "test-password"
+res = sc.check_nodemaven(NM_USER, "test-password", "127.0.0.1", socks.port, timeout=15)
 check("NodeMaven check succeeds", res["ok"], True)
 check("exit IP parsed", res["ip"], GEO["ip"])
 check("geo detail parsed", res["detail"], "NO Oslo Oslo · AS61272 NodeMaven Residential")
@@ -300,7 +300,7 @@ check("rejected credentials reported", res["detail"],
 socks.refuse_auth = False
 
 socks.refuse_connect = True
-res = sc.check_nodemaven(NM_USER, "5pvkn8yvqc", "127.0.0.1", socks.port, timeout=15)
+res = sc.check_nodemaven(NM_USER, "test-password", "127.0.0.1", socks.port, timeout=15)
 check("no inventory for the location reported",
       "no inventory" in (res["detail"] or ""), True)
 socks.refuse_connect = False

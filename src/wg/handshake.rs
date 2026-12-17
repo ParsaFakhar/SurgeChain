@@ -44,6 +44,81 @@ enum State {
     Established,
 }
 
+/// Sliding-window replay protection for transport counters.
+///
+/// The whitepaper requires each counter to be accepted at most once. A strict
+/// "must increase" rule would drop legitimate reordered UDP datagrams, so we
+/// keep a 2048-counter bitmap behind the highest accepted counter (the same
+/// order of magnitude as the reference implementation).
+const REPLAY_WINDOW_BITS: u64 = 2048;
+const REPLAY_WORDS: usize = (REPLAY_WINDOW_BITS / 64) as usize;
+
+struct ReplayWindow {
+    highest: Option<u64>,
+    /// Bit `b` of word `w` marks counter `highest - (w*64 + b)` as seen.
+    bitmap: [u64; REPLAY_WORDS],
+}
+
+impl ReplayWindow {
+    fn new() -> Self {
+        Self {
+            highest: None,
+            bitmap: [0; REPLAY_WORDS],
+        }
+    }
+
+    /// True when `counter` is unseen and not older than the window.
+    fn check(&self, counter: u64) -> bool {
+        let Some(highest) = self.highest else {
+            return true;
+        };
+        if counter > highest {
+            return true;
+        }
+        let back = highest - counter;
+        if back >= REPLAY_WINDOW_BITS {
+            return false;
+        }
+        self.bitmap[(back / 64) as usize] & (1u64 << (back % 64)) == 0
+    }
+
+    /// Mark `counter` as seen. Call only after the packet authenticates.
+    fn update(&mut self, counter: u64) {
+        let Some(highest) = self.highest else {
+            self.highest = Some(counter);
+            self.bitmap[0] = 1;
+            return;
+        };
+        if counter > highest {
+            let shift = counter - highest;
+            if shift >= REPLAY_WINDOW_BITS {
+                self.bitmap = [0; REPLAY_WORDS];
+            } else {
+                let words = (shift / 64) as usize;
+                let bits = shift % 64;
+                for i in (0..REPLAY_WORDS).rev() {
+                    let mut v = if i >= words {
+                        self.bitmap[i - words] << bits
+                    } else {
+                        0
+                    };
+                    if bits != 0 && i > words {
+                        v |= self.bitmap[i - words - 1] >> (64 - bits);
+                    }
+                    self.bitmap[i] = v;
+                }
+            }
+            self.highest = Some(counter);
+            self.bitmap[0] |= 1;
+        } else {
+            let back = highest - counter;
+            if back < REPLAY_WINDOW_BITS {
+                self.bitmap[(back / 64) as usize] |= 1u64 << (back % 64);
+            }
+        }
+    }
+}
+
 /// The initiating side of one WireGuard session.
 pub struct Initiator {
     static_keypair: Keypair,
@@ -57,7 +132,8 @@ pub struct Initiator {
     send_key: Option<[u8; 32]>,
     recv_key: Option<[u8; 32]>,
     remote_index: Option<u32>,
-    highest_counter: u64,
+    send_counter: u64,
+    recv_replay: ReplayWindow,
     cookie: Option<[u8; 16]>,
     last_initiation: Option<[u8; INITIATION_LEN]>,
 }
@@ -85,7 +161,7 @@ impl Initiator {
         sender: u32,
         timestamp: [u8; 12],
     ) -> Self {
-        let mut chain = blake2s(CONSTRUCTION);
+        let chain = blake2s(CONSTRUCTION);
         let mut hash = blake2s(&[&chain[..], IDENTIFIER].concat());
         hash = blake2s(&[&hash[..], &peer_public].concat());
         Self {
@@ -100,7 +176,8 @@ impl Initiator {
             send_key: None,
             recv_key: None,
             remote_index: None,
-            highest_counter: 0,
+            send_counter: 0,
+            recv_replay: ReplayWindow::new(),
             cookie: None,
             last_initiation: None,
         }
@@ -131,14 +208,20 @@ impl Initiator {
         self.chain = kdf(&self.chain, &eph_pub, 1)[0];
         self.hash = blake2s(&[&self.hash[..], &eph_pub].concat());
 
-        let dh1 = self.ephemeral.dh(&self.peer_public).expect("peer key is vetted by the server");
+        let dh1 = self
+            .ephemeral
+            .dh(&self.peer_public)
+            .expect("peer key is vetted by the server");
         let parts = kdf(&self.chain, &dh1, 2);
         self.chain = parts[0];
         let enc_static = aead::seal(&parts[1], 0, &self.static_keypair.public(), &self.hash);
         let enc_static: [u8; 48] = enc_static.try_into().expect("32-byte key + 16-byte tag");
         self.hash = blake2s(&[&self.hash[..], &enc_static].concat());
 
-        let dh2 = self.static_keypair.dh(&self.peer_public).expect("peer key is vetted by the server");
+        let dh2 = self
+            .static_keypair
+            .dh(&self.peer_public)
+            .expect("peer key is vetted by the server");
         let parts = kdf(&self.chain, &dh2, 2);
         self.chain = parts[0];
         let enc_ts = aead::seal(&parts[1], 0, &self.timestamp, &self.hash);
@@ -184,7 +267,10 @@ impl Initiator {
         let plaintext = cipher
             .decrypt(
                 chacha20poly1305::XNonce::from_slice(&nonce),
-                Payload { msg: &packet[cookie_offset::COOKIE..], aad: &ad },
+                Payload {
+                    msg: &packet[cookie_offset::COOKIE..],
+                    aad: &ad,
+                },
             )
             .map_err(|_| Error::user("cookie reply failed authentication"))?;
         if plaintext.len() != 16 {
@@ -209,18 +295,21 @@ impl Initiator {
             return Ok(false);
         }
         let mut peer_eph = [0u8; 32];
-        peer_eph.copy_from_slice(&packet[response_offset::EPHEMERAL..response_offset::EPHEMERAL + 32]);
+        peer_eph
+            .copy_from_slice(&packet[response_offset::EPHEMERAL..response_offset::EPHEMERAL + 32]);
         let empty = &packet[response_offset::EMPTY..response_offset::EMPTY + 16];
 
         let mut chain = kdf(&self.chain, &peer_eph, 1)[0];
         let mut hash = blake2s(&[&self.hash[..], &peer_eph].concat());
 
-        let dh1 = self.ephemeral
+        let dh1 = self
+            .ephemeral
             .dh(&peer_eph)
             .map_err(|e| Error::user(format!("response ephemeral key rejected: {e}")))?;
         chain = kdf(&chain, &dh1, 1)[0];
 
-        let dh2 = self.static_keypair
+        let dh2 = self
+            .static_keypair
             .dh(&peer_eph)
             .map_err(|e| Error::user(format!("response ephemeral key rejected: {e}")))?;
         chain = kdf(&chain, &dh2, 1)[0];
@@ -251,13 +340,20 @@ impl Initiator {
     /// Encrypt one inner IP packet. Increments the nonce counter.
     pub fn seal_transport(&mut self, inner: &[u8]) -> Result<Vec<u8>> {
         let (Some(key), Some(remote)) = (self.send_key, self.remote_index) else {
-            return Err(Error::user("transport write before the handshake completed"));
+            return Err(Error::user(
+                "transport write before the handshake completed",
+            ));
         };
-        let counter = self.highest_counter;
+        if self.send_counter == u64::MAX {
+            return Err(Error::user(
+                "send counter exhausted; a new handshake is required",
+            ));
+        }
+        let counter = self.send_counter;
         let mut out = Vec::with_capacity(TRANSPORT_MIN_LEN + inner.len());
         out.extend_from_slice(&message::transport_header(remote, counter));
         out.extend_from_slice(&aead::seal(&key, counter, inner, b""));
-        self.highest_counter += 1;
+        self.send_counter += 1;
         Ok(out)
     }
 
@@ -265,19 +361,27 @@ impl Initiator {
     /// ignored (wrong session, replayed counter) and an error only for packets
     /// that claim to be ours and fail authentication.
     pub fn open_transport(&mut self, packet: &[u8]) -> Result<Option<Vec<u8>>> {
-        let Some(key) = self.recv_key else { return Ok(None) };
+        let Some(key) = self.recv_key else {
+            return Ok(None);
+        };
         if packet.len() < TRANSPORT_MIN_LEN || packet[0] != message::TYPE_TRANSPORT {
             return Ok(None);
         }
         let header = message::parse_transport(packet)?;
-        if Some(header.receiver) != self.remote_index && header.receiver != self.sender {
+        // Downlink packets must be addressed to our own sender index.
+        if header.receiver != self.sender {
             return Ok(None);
         }
-        if header.counter <= self.highest_counter && self.highest_counter != 0 {
-            return Ok(None); // replay window: strictly increasing counters
+        if !self.recv_replay.check(header.counter) {
+            return Ok(None);
         }
-        let plaintext = aead::open(&key, header.counter, &packet[16..], b"")?;
-        self.highest_counter = header.counter;
+        let plaintext = aead::open(
+            &key,
+            header.counter,
+            &packet[message::transport_offset::PAYLOAD..],
+            b"",
+        )?;
+        self.recv_replay.update(header.counter);
         Ok(Some(plaintext))
     }
 }
@@ -298,14 +402,19 @@ pub struct Responder {
     pub send_key: Option<[u8; 32]>,
     pub recv_key: Option<[u8; 32]>,
     pub initiator_index: Option<u32>,
-    counter: u64,
+    send_counter: u64,
+    recv_replay: ReplayWindow,
 }
 
 impl Responder {
     pub fn new(static_keypair: Keypair) -> Self {
         let mut sender_bytes = [0u8; 4];
         rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut sender_bytes);
-        Self::with_sender(static_keypair, Keypair::generate(), u32::from_le_bytes(sender_bytes))
+        Self::with_sender(
+            static_keypair,
+            Keypair::generate(),
+            u32::from_le_bytes(sender_bytes),
+        )
     }
 
     pub fn with_sender(static_keypair: Keypair, ephemeral: Keypair, sender: u32) -> Self {
@@ -320,7 +429,8 @@ impl Responder {
             send_key: None,
             recv_key: None,
             initiator_index: None,
-            counter: 0,
+            send_counter: 0,
+            recv_replay: ReplayWindow::new(),
         }
     }
 
@@ -331,9 +441,7 @@ impl Responder {
     /// Validate and answer an initiation. Returns the 92-byte response.
     pub fn consume_initiation(&mut self, packet: &[u8]) -> Result<Vec<u8>> {
         let parsed = message::parse_initiation(packet)?;
-        if parsed.sender == 0 {
-            return Err(Error::user("initiator sender index is zero"));
-        }
+        // Sender index 0 is legal per the whitepaper; it is not rejected.
 
         // Fresh transcript per handshake.
         let mut chain = blake2s(CONSTRUCTION);
@@ -350,7 +458,9 @@ impl Responder {
         chain = kdf(&chain, &parsed.ephemeral, 1)[0];
         hash = blake2s(&[&hash[..], &parsed.ephemeral].concat());
 
-        let dh1 = self.ephemeral
+        // The initiator's es mix is se here: DH(Spriv_r, Epub_i).
+        let dh1 = self
+            .static_keypair
             .dh(&parsed.ephemeral)
             .map_err(|e| Error::user(format!("initiator ephemeral key rejected: {e}")))?;
         let parts = kdf(&chain, &dh1, 2);
@@ -360,7 +470,8 @@ impl Responder {
             .map_err(|_| Error::user("decrypted static key is not 32 bytes"))?;
         hash = blake2s(&[&hash[..], &parsed.encrypted_static].concat());
 
-        let dh2 = self.static_keypair
+        let dh2 = self
+            .static_keypair
             .dh(&peer_static)
             .map_err(|e| Error::user(format!("initiator static key rejected: {e}")))?;
         let parts = kdf(&chain, &dh2, 2);
@@ -375,12 +486,14 @@ impl Responder {
         chain = kdf(&chain, &eph_pub, 1)[0];
         hash = blake2s(&[&hash[..], &eph_pub].concat());
 
-        let dh3 = self.ephemeral
+        let dh3 = self
+            .ephemeral
             .dh(&parsed.ephemeral)
             .map_err(|e| Error::user(format!("initiator ephemeral key rejected: {e}")))?;
         chain = kdf(&chain, &dh3, 1)[0];
 
-        let dh4 = self.ephemeral
+        let dh4 = self
+            .ephemeral
             .dh(&peer_static)
             .map_err(|e| Error::user(format!("initiator static key rejected: {e}")))?;
         chain = kdf(&chain, &dh4, 1)[0];
@@ -414,20 +527,40 @@ impl Responder {
         let (Some(key), Some(remote)) = (self.send_key, self.initiator_index) else {
             return Err(Error::user("responder has no session"));
         };
+        if self.send_counter == u64::MAX {
+            return Err(Error::user(
+                "send counter exhausted; a new handshake is required",
+            ));
+        }
         let mut out = Vec::with_capacity(TRANSPORT_MIN_LEN + inner.len());
-        out.extend_from_slice(&message::transport_header(remote, self.counter));
-        out.extend_from_slice(&aead::seal(&key, self.counter, inner, b""));
-        self.counter += 1;
+        out.extend_from_slice(&message::transport_header(remote, self.send_counter));
+        out.extend_from_slice(&aead::seal(&key, self.send_counter, inner, b""));
+        self.send_counter += 1;
         Ok(out)
     }
 
     pub fn open_transport(&mut self, packet: &[u8]) -> Result<Option<Vec<u8>>> {
-        let Some(key) = self.recv_key else { return Ok(None) };
+        let Some(key) = self.recv_key else {
+            return Ok(None);
+        };
         if packet.len() < TRANSPORT_MIN_LEN || packet[0] != message::TYPE_TRANSPORT {
             return Ok(None);
         }
         let header = message::parse_transport(packet)?;
-        Ok(Some(aead::open(&key, header.counter, &packet[16..], b"")?))
+        if header.receiver != self.sender {
+            return Ok(None);
+        }
+        if !self.recv_replay.check(header.counter) {
+            return Ok(None);
+        }
+        let plaintext = aead::open(
+            &key,
+            header.counter,
+            &packet[message::transport_offset::PAYLOAD..],
+            b"",
+        )?;
+        self.recv_replay.update(header.counter);
+        Ok(Some(plaintext))
     }
 }
 
@@ -446,8 +579,12 @@ mod tests {
             Responder::with_sender(responder_static, Keypair::generate(), 0x0102_0304);
         let mut ini = Initiator::new(Keypair::generate(), responder_pub);
         let init = ini.initiation();
-        let resp = responder.consume_initiation(&init).expect("responder accepts initiation");
-        assert!(ini.consume_response(&resp).expect("initiator accepts response"));
+        let resp = responder
+            .consume_initiation(&init)
+            .expect("responder accepts initiation");
+        assert!(ini
+            .consume_response(&resp)
+            .expect("initiator accepts response"));
         (ini, responder)
     }
 
@@ -474,13 +611,10 @@ mod tests {
         );
         let msg = ini.initiation();
 
-        let expected = concat!(
-            "01000000111111117b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13",
-            "ca9c8e17e321e683d216fd2f8473b8dd5ef4302483ca6f27f4e6abb516c9e00812f3",
-            "8009b5b6dc246cb2ecef6f60c3d05505458133d9801df6fae54f5b2d322d1617693a1e70",
-            "cbf87a4ab39fd2c88bb4b656a443c2c7b530d48a8588",
-            "00000000000000000000000000000000"
-        );
+        // Regenerated from legacy/surgechain.py with sc.tai64n monkeypatched to
+        // return tai64n_at(1_700_000_000, 123_456_789) as fixed bytes. The first
+        // recording derived nanoseconds from a float64 and was off by 73 ns.
+        let expected = "01000000111111117b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13ca9c8e17e321e683d216fd2f8473b8dd5ef4302483ca6f27f4e6abb516c9e00812f38009b5b6dc246cb2ecef6f60c3d05505458133d9801df6fae496b3e779b65efac56a2cad34ca75cfd7426774f098c43210497b67f9fca4e7b16d00000000000000000000000000000000";
         assert_eq!(hex(&msg), expected);
         assert_eq!(msg.len(), INITIATION_LEN);
     }
@@ -511,15 +645,18 @@ mod tests {
         let initiator_pub = initiator_static.public();
         let mut ini = Initiator::new(initiator_static, responder_pub);
         let init = ini.initiation();
-        responder.consume_initiation(&init).unwrap();
+        let resp = responder.consume_initiation(&init).unwrap();
         assert_eq!(responder.peer_static.unwrap(), initiator_pub);
+        // remote_index is only known after the response is consumed.
+        assert!(ini.consume_response(&resp).unwrap());
         assert_eq!(ini.remote_index(), Some(0x0102_0304));
     }
 
     #[test]
     fn responder_recovers_the_timestamp() {
         let responder_static = Keypair::generate();
-        let mut responder = Responder::with_sender(responder_static.clone(), Keypair::generate(), 1);
+        let mut responder =
+            Responder::with_sender(responder_static.clone(), Keypair::generate(), 1);
         let mut ini = Initiator::with_parts(
             Keypair::generate(),
             responder_static.public(),
@@ -529,7 +666,10 @@ mod tests {
         );
         let init = ini.initiation();
         responder.consume_initiation(&init).unwrap();
-        assert_eq!(responder.peer_timestamp.unwrap(), crate::wg::tai64n::tai64n_at(123, 456));
+        assert_eq!(
+            responder.peer_timestamp.unwrap(),
+            crate::wg::tai64n::tai64n_at(123, 456)
+        );
     }
 
     #[test]
@@ -573,7 +713,10 @@ mod tests {
         let (mut ini, mut responder) = session();
         let down = responder.seal_transport(b"one").unwrap();
         assert_eq!(ini.open_transport(&down).unwrap().unwrap(), b"one");
-        assert!(ini.open_transport(&down).unwrap().is_none(), "replay must be dropped");
+        assert!(
+            ini.open_transport(&down).unwrap().is_none(),
+            "replay must be dropped"
+        );
     }
 
     /// A cookie reply must let the initiator rebuild the same initiation with a
@@ -599,7 +742,10 @@ mod tests {
             let c = XChaCha20Poly1305::new((&key).into());
             c.encrypt(
                 chacha20poly1305::XNonce::from_slice(&nonce),
-                Payload { msg: &cookie, aad: &ad },
+                Payload {
+                    msg: &cookie,
+                    aad: &ad,
+                },
             )
             .unwrap()
         };
@@ -611,7 +757,10 @@ mod tests {
 
         assert!(ini.consume_cookie(&reply).unwrap());
         let second = ini.initiation();
-        assert_eq!(&second[..initiation_offset::MAC2], &first[..initiation_offset::MAC2]);
+        assert_eq!(
+            &second[..initiation_offset::MAC2],
+            &first[..initiation_offset::MAC2]
+        );
         assert_ne!(&second[initiation_offset::MAC2..], &[0u8; 16]);
         let want = blake2s16_keyed(&cookie, &second[..initiation_offset::MAC2]);
         assert_eq!(&second[initiation_offset::MAC2..], &want);
@@ -649,5 +798,117 @@ mod tests {
         let a = ini.initiation();
         let b = ini.initiation();
         assert_eq!(a, b, "calling initiation twice must be idempotent");
+    }
+
+    #[test]
+    fn uplink_and_downlink_counters_are_independent() {
+        let (mut ini, mut responder) = session();
+        let up0 = ini.seal_transport(b"up0").unwrap();
+        let down0 = responder.seal_transport(b"down0").unwrap();
+        let up1 = ini.seal_transport(b"up1").unwrap();
+        let down1 = responder.seal_transport(b"down1").unwrap();
+        assert_eq!(responder.open_transport(&up0).unwrap().unwrap(), b"up0");
+        assert_eq!(ini.open_transport(&down0).unwrap().unwrap(), b"down0");
+        assert_eq!(responder.open_transport(&up1).unwrap().unwrap(), b"up1");
+        assert_eq!(ini.open_transport(&down1).unwrap().unwrap(), b"down1");
+    }
+
+    #[test]
+    fn out_of_order_counters_inside_the_window_are_accepted() {
+        let (mut ini, mut responder) = session();
+        let a = responder.seal_transport(b"a").unwrap(); // counter 0
+        let b = responder.seal_transport(b"b").unwrap(); // counter 1
+        let c = responder.seal_transport(b"c").unwrap(); // counter 2
+        assert_eq!(ini.open_transport(&c).unwrap().unwrap(), b"c");
+        assert_eq!(ini.open_transport(&a).unwrap().unwrap(), b"a");
+        assert_eq!(ini.open_transport(&b).unwrap().unwrap(), b"b");
+        assert!(
+            ini.open_transport(&b).unwrap().is_none(),
+            "second delivery is a replay"
+        );
+    }
+
+    #[test]
+    fn counters_older_than_the_window_are_dropped() {
+        let (mut ini, mut responder) = session();
+        let old = responder.seal_transport(b"old").unwrap(); // counter 0
+        for _ in 0..2048 {
+            responder.seal_transport(b"x").unwrap();
+        }
+        let fresh = responder.seal_transport(b"fresh").unwrap(); // counter 2049
+        assert_eq!(ini.open_transport(&fresh).unwrap().unwrap(), b"fresh");
+        assert!(ini.open_transport(&old).unwrap().is_none());
+    }
+
+    #[test]
+    fn transport_for_the_wrong_receiver_index_is_ignored() {
+        let (mut ini, mut responder) = session();
+        let mut down = responder.seal_transport(b"down").unwrap();
+        let remote = ini.remote_index().unwrap();
+        message::write_u32_le(&mut down, message::transport_offset::RECEIVER, remote);
+        assert!(ini.open_transport(&down).unwrap().is_none());
+    }
+
+    #[test]
+    fn sender_index_zero_is_legal() {
+        let responder_static = Keypair::generate();
+        let mut responder =
+            Responder::with_sender(responder_static.clone(), Keypair::generate(), 9);
+        let mut ini = Initiator::with_parts(
+            Keypair::generate(),
+            responder_static.public(),
+            Keypair::generate(),
+            0,
+            crate::wg::tai64n::tai64n_at(1, 2),
+        );
+        let init = ini.initiation();
+        let resp = responder.consume_initiation(&init).unwrap();
+        assert!(ini.consume_response(&resp).unwrap());
+        let down = responder.seal_transport(b"hi").unwrap();
+        assert_eq!(ini.open_transport(&down).unwrap().unwrap(), b"hi");
+    }
+
+    #[test]
+    fn responder_drops_replays_too() {
+        let (mut ini, mut responder) = session();
+        let up = ini.seal_transport(b"once").unwrap();
+        assert_eq!(responder.open_transport(&up).unwrap().unwrap(), b"once");
+        assert!(responder.open_transport(&up).unwrap().is_none());
+    }
+
+    #[test]
+    fn replay_window_boundaries() {
+        let mut w = ReplayWindow::new();
+        assert!(w.check(0));
+        w.update(0);
+        assert!(!w.check(0));
+        w.update(5);
+        assert!(w.check(4));
+        assert!(!w.check(5));
+        w.update(2053); // jump beyond the window: everything old falls out
+        assert!(!w.check(0));
+        assert!(!w.check(5));
+        assert!(w.check(6)); // back = 2047, still inside the window
+        w.update(6);
+        assert!(!w.check(6));
+        assert!(!w.check(5)); // back = 2048, outside the window
+    }
+
+    #[test]
+    fn replay_window_shift_preserves_recent_bits() {
+        let mut w = ReplayWindow::new();
+        for c in [0u64, 1, 2, 63, 64, 65, 127] {
+            w.update(c);
+        }
+        for c in [0u64, 1, 2, 63, 64, 65, 127] {
+            assert!(!w.check(c), "{c} must be marked seen");
+        }
+        assert!(w.check(3));
+        w.update(200); // shift by 73: crosses a word boundary
+        for c in [63u64, 64, 65, 127, 200] {
+            assert!(!w.check(c), "{c} must survive the shift");
+        }
+        assert!(w.check(128));
+        assert!(!w.check(0)); // back = 200, inside the window, was seen
     }
 }

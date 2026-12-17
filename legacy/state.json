@@ -3,8 +3,8 @@
   "created": "2026-12-01T17:30:31.378702+00:00",
   "mullvad_account": null,
   "wireguard": {
-    "private_key": "LfrXiOJMVVSYP55yFhuC7F6sLYgei9KSgyB3O0TYr5Y=",
-    "public_key": "iu3SMac2ECem2yOrVhg6sDhZ6tU9z0HWe/eIHfT2/n8=",
+    "private_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+    "public_key": "j0DFrbaPJWJK5bIU6nZ6bslNgp09e14a0bpvPiE4KF8=",
     "self_ip": "10.69.122.190",
     "self_ip_v6": "fc00:bbbb:bbbb:bb01::6:7abd",
     "dns": "10.64.0.1",
@@ -31,10 +31,10 @@
     "idle_reconnect": 0.0
   },
   "nodemaven": {
-    "base_user": "jams@2gmailcom",
-    "password": "5pvkn8yvqc",
-    "username": "jams@2gmailcom-country-gb-isp-bt-sid-9b8e4546142ca-filter-medium",
-    "sid": "9b8e4546142ca",
+    "base_user": "user@example.com",
+    "password": "test-password",
+    "username": "user@example.com-country-gb-isp-bt-sid-0000000000000-filter-medium",
+    "sid": "0000000000000",
     "location": {
       "country": "gb",
       "region": null,

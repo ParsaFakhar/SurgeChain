@@ -7,7 +7,9 @@ const TAI64_BASE: u64 = 0x4000_0000_0000_000A;
 
 /// 12-byte big-endian `seconds || nanoseconds`.
 pub fn tai64n() -> [u8; 12] {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
     tai64n_at(now.as_secs(), now.subsec_nanos())
 }
 
@@ -26,7 +28,10 @@ mod tests {
     #[test]
     fn layout_is_big_endian_seconds_then_nanos() {
         let t = tai64n_at(1_700_000_000, 123_456_789);
-        assert_eq!(&t[..8], &(0x4000_0000_0000_000A_u64 + 1_700_000_000).to_be_bytes());
+        assert_eq!(
+            &t[..8],
+            &(0x4000_0000_0000_000A_u64 + 1_700_000_000).to_be_bytes()
+        );
         assert_eq!(&t[8..], &123_456_789u32.to_be_bytes());
     }
 

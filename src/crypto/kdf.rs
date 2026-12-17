@@ -46,9 +46,18 @@ mod tests {
         let ck: Vec<u8> = [0x22u8, 0x11].iter().copied().cycle().take(32).collect();
         let out = kdf(&ck, b"input-material", 3);
         assert_eq!(out.len(), 3);
-        assert_eq!(hex(&out[0]), "5bc1dfdf0e501194156e9763411bd4685c0203d19c7727c7fbe03dd56a1d9bc2");
-        assert_eq!(hex(&out[1]), "986ef051655dd55a379e4b95d64a3b3480112120c78a13f7088211fccff7da68");
-        assert_eq!(hex(&out[2]), "621b660e9880313e9a911a29a3bd99806f6deeb5a3a828808b198f4bc0b9031b");
+        assert_eq!(
+            hex(&out[0]),
+            "5bc1dfdf0e501194156e9763411bd4685c0203d19c7727c7fbe03dd56a1d9bc2"
+        );
+        assert_eq!(
+            hex(&out[1]),
+            "986ef051655dd55a379e4b95d64a3b3480112120c78a13f7088211fccff7da68"
+        );
+        assert_eq!(
+            hex(&out[2]),
+            "621b660e9880313e9a911a29a3bd99806f6deeb5a3a828808b198f4bc0b9031b"
+        );
     }
 
     #[test]

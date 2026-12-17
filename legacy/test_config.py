@@ -29,34 +29,34 @@ check("accent folding", sc.parse_location("Sweden/Malmö")["city"], "malmo")
 check("multi-word city", sc.parse_location("US/New York")["city"], "new_york")
 
 # ── username grammar (order + separators) ───────────────────────────────
-U = "jams@2gmailcom"
+U = "user@example.com"
 loc = sc.parse_location("Norway/Oslo")
 check("country only",
       sc.build_nodemaven_username(U, sc.parse_location("Norway"), sid="abc1234567890"),
-      "jams@2gmailcom-country-no-sid-abc1234567890-filter-medium")
+      "user@example.com-country-no-sid-abc1234567890-filter-medium")
 check("country + city",
       sc.build_nodemaven_username(U, loc, sid="abc1234567890"),
-      "jams@2gmailcom-country-no-city-oslo-sid-abc1234567890-filter-medium")
+      "user@example.com-country-no-city-oslo-sid-abc1234567890-filter-medium")
 check("isp like the user's original",
       sc.build_nodemaven_username(U, sc.parse_location("UK"), sid="1cf9f5ff0cfa4", isp="bt"),
-      "jams@2gmailcom-country-gb-isp-bt-sid-1cf9f5ff0cfa4-filter-medium")
+      "user@example.com-country-gb-isp-bt-sid-1cf9f5ff0cfa4-filter-medium")
 check("full order",
       sc.build_nodemaven_username(U, sc.parse_location("US/California/Los Angeles"),
                                   sid="abc1234567890", isp="verizon", mobile=True,
                                   ipv4_only=True, ttl=500, norotate=True, speed_fast=True),
-      "jams@2gmailcom-country-us-region-california-city-los_angeles-isp-verizon"
+      "user@example.com-country-us-region-california-city-los_angeles-isp-verizon"
       "-type-mobile-ipv4-true-sid-abc1234567890-ttl-8m20s-filter-medium-speed-fast-norotate-true")
 check("zip replaces region/city",
       sc.build_nodemaven_username(U, sc.parse_location("US/California/Los Angeles"),
                                   sid="abc1234567890", zip_code="90039"),
-      "jams@2gmailcom-country-us-zip-90039-sid-abc1234567890-filter-medium")
+      "user@example.com-country-us-zip-90039-sid-abc1234567890-filter-medium")
 check("rotating drops sid",
       sc.build_nodemaven_username(U, loc, sid=None, rotating=True),
-      "jams@2gmailcom-country-no-city-oslo-filter-medium")
+      "user@example.com-country-no-city-oslo-filter-medium")
 check("dashboard string is stripped to base user",
-      sc.build_nodemaven_username("jams@2gmailcom-country-gb-isp-bt-sid-1cf9f5ff0cfa4-filter-medium",
+      sc.build_nodemaven_username("user@example.com-country-gb-isp-bt-sid-1cf9f5ff0cfa4-filter-medium",
                                   loc, sid="abc1234567890"),
-      "jams@2gmailcom-country-no-city-oslo-sid-abc1234567890-filter-medium")
+      "user@example.com-country-no-city-oslo-sid-abc1234567890-filter-medium")
 check("ttl formatting", sc.fmt_ttl(500), "8m20s")
 check("ttl clamp low", sc.fmt_ttl(5), "1m")
 check("ttl clamp high", sc.fmt_ttl(999999), "24h")
@@ -70,8 +70,8 @@ state = {
     "relay": {"hostname": "no-osl-wg-001", "ipv4": "176.125.235.71",
               "public_key": "PUBKEY=", "tcp_port": 443},
     "bridge": {"listen_host": "127.0.0.1", "listen_port": 51820},
-    "nodemaven": {"username": "jams@2gmailcom-country-no-city-oslo-sid-abc1234567890-filter-medium",
-                  "password": "5pvkn8yvqc", "proxy_name": "NodeMaven-NO",
+    "nodemaven": {"username": "user@example.com-country-no-city-oslo-sid-abc1234567890-filter-medium",
+                  "password": "test-password", "proxy_name": "NodeMaven-NO",
                   "location": {"country": "no"}, "location_label": "Norway/Oslo",
                   "host": "gate.nodemaven.com", "port": 1080},
     "process_rule": None,

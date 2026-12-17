@@ -69,7 +69,10 @@ mod tests {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
     fn unhex(s: &str) -> Vec<u8> {
-        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
     }
 
     // RFC 7693 appendix B.
@@ -90,7 +93,10 @@ mod tests {
     fn keyed_16_byte_digest_matches_python() {
         let key = unhex("0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20");
         let data = vec![0u8; 148];
-        assert_eq!(hex(&blake2s16_keyed(&key, &data)), "4001a6b65d6d0a7f9455fa6907622e94");
+        assert_eq!(
+            hex(&blake2s16_keyed(&key, &data)),
+            "4001a6b65d6d0a7f9455fa6907622e94"
+        );
     }
 
     // Four vectors from CPython's hmac module: short key, empty key/data,

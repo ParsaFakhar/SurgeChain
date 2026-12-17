@@ -67,7 +67,10 @@ const MAX_COOKIE_RETRIES: u8 = 2;
 pub fn probe(cfg: &ProbeConfig) -> ProbeResult {
     match probe_inner(cfg) {
         Ok(result) => result,
-        Err(e) => ProbeResult { error: Some(e.to_string()), ..Default::default() },
+        Err(e) => ProbeResult {
+            error: Some(e.to_string()),
+            ..Default::default()
+        },
     }
 }
 
@@ -115,17 +118,18 @@ fn probe_inner(cfg: &ProbeConfig) -> Result<ProbeResult> {
 
         // A cookie reply means the relay wants us to prove our address. Re-send
         // the same initiation with a valid mac2.
-        if packet.len() == COOKIE_LEN && packet[0] == message::TYPE_COOKIE {
-            if ini.consume_cookie(packet)? {
-                if result.cookie_retries >= MAX_COOKIE_RETRIES {
-                    result.error = Some("the relay keeps sending cookie replies".to_string());
-                    return Ok(result);
-                }
-                result.cookie_retries += 1;
-                initiation = ini.initiation();
-                send(&socket, &initiation)?;
-                continue;
+        if packet.len() == COOKIE_LEN
+            && packet[0] == message::TYPE_COOKIE
+            && ini.consume_cookie(packet)?
+        {
+            if result.cookie_retries >= MAX_COOKIE_RETRIES {
+                result.error = Some("the relay keeps sending cookie replies".to_string());
+                return Ok(result);
             }
+            result.cookie_retries += 1;
+            initiation = ini.initiation();
+            send(&socket, &initiation)?;
+            continue;
         }
 
         if packet.len() == RESPONSE_LEN && packet[0] == message::TYPE_RESPONSE {
@@ -174,7 +178,9 @@ fn probe_inner(cfg: &ProbeConfig) -> Result<ProbeResult> {
         if packet.len() < TRANSPORT_MIN_LEN || packet[0] != message::TYPE_TRANSPORT {
             continue;
         }
-        let Some(inner) = ini.open_transport(packet)? else { continue };
+        let Some(inner) = ini.open_transport(packet)? else {
+            continue;
+        };
         if let Some(answer) = parse_dns_answer(&inner, id) {
             result.dns = Some(answer);
             return Ok(result);
@@ -222,12 +228,7 @@ pub fn ipv4_checksum(header: &[u8]) -> u16 {
 }
 
 /// Build a minimal IPv4/UDP/DNS A query for `name`.
-pub fn build_dns_query(
-    src: Ipv4Addr,
-    dst: Ipv4Addr,
-    name: &str,
-    id: u16,
-) -> Result<Vec<u8>> {
+pub fn build_dns_query(src: Ipv4Addr, dst: Ipv4Addr, name: &str, id: u16) -> Result<Vec<u8>> {
     let mut qname = Vec::with_capacity(name.len() + 1);
     for label in name.split('.') {
         if label.is_empty() || label.len() > 63 {
@@ -347,12 +348,16 @@ mod tests {
     #[test]
     fn checksum_of_a_real_header_is_verifiable() {
         let mut hdr = vec![
-            0x45, 0x00, 0x00, 0x3c, 0x1c, 0x46, 0x40, 0x00, 0x40, 0x06, 0x00, 0x00, 192, 168,
-            0x0a, 0x03, 0xac, 0x10, 0x0a, 0x63,
+            0x45, 0x00, 0x00, 0x3c, 0x1c, 0x46, 0x40, 0x00, 0x40, 0x06, 0x00, 0x00, 192, 168, 0x0a,
+            0x03, 0xac, 0x10, 0x0a, 0x63,
         ];
         let csum = ipv4_checksum(&hdr);
         hdr[10..12].copy_from_slice(&csum.to_be_bytes());
-        assert_eq!(ipv4_checksum(&hdr), 0, "a header with its checksum must sum to zero");
+        assert_eq!(
+            ipv4_checksum(&hdr),
+            0,
+            "a header with its checksum must sum to zero"
+        );
     }
 
     #[test]
@@ -381,13 +386,9 @@ mod tests {
     #[test]
     fn bad_labels_are_rejected() {
         assert!(build_dns_query(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, "a..b", 1).is_err());
-        assert!(build_dns_query(
-            Ipv4Addr::LOCALHOST,
-            Ipv4Addr::LOCALHOST,
-            &"x".repeat(64),
-            1
-        )
-        .is_err());
+        assert!(
+            build_dns_query(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, &"x".repeat(64), 1).is_err()
+        );
     }
 
     fn inner_with_dns(dns: &[u8]) -> Vec<u8> {
@@ -435,7 +436,11 @@ mod tests {
         dns.extend_from_slice(b"\x07mullvad\x03net\x00");
         dns.extend_from_slice(&[0, 1, 0, 1]);
         let inner = inner_with_dns(&dns);
-        assert_eq!(parse_dns_answer(&inner, 0x1234), None, "QR=0 must be rejected");
+        assert_eq!(
+            parse_dns_answer(&inner, 0x1234),
+            None,
+            "QR=0 must be rejected"
+        );
     }
 
     #[test]
@@ -443,7 +448,10 @@ mod tests {
         let mut dns = vec![0x12, 0x34, 0x81, 0x83, 0, 1, 0, 0, 0, 0, 0, 0];
         dns.extend_from_slice(b"\x07mullvad\x03net\x00");
         dns.extend_from_slice(&[0, 1, 0, 1]);
-        assert_eq!(parse_dns_answer(&inner_with_dns(&dns), 0x1234), Some(DnsAnswer::NoAnswer));
+        assert_eq!(
+            parse_dns_answer(&inner_with_dns(&dns), 0x1234),
+            Some(DnsAnswer::NoAnswer)
+        );
     }
 
     #[test]

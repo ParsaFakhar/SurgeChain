@@ -43,6 +43,13 @@ pub mod cookie_offset {
     pub const COOKIE: usize = 32;
 }
 
+/// Offsets inside a transport data packet (type 4).
+pub mod transport_offset {
+    pub const RECEIVER: usize = 4;
+    pub const COUNTER: usize = 8;
+    pub const PAYLOAD: usize = 16;
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageType {
     Initiation,
@@ -109,9 +116,15 @@ pub fn parse_transport(packet: &[u8]) -> Result<TransportHeader> {
         )));
     }
     if packet[0] != TYPE_TRANSPORT {
-        return Err(Error::user(format!("expected transport (4), got type {}", packet[0])));
+        return Err(Error::user(format!(
+            "expected transport (4), got type {}",
+            packet[0]
+        )));
     }
-    Ok(TransportHeader { receiver: read_u32_le(packet, 4), counter: read_u64_le(packet, 8) })
+    Ok(TransportHeader {
+        receiver: read_u32_le(packet, 4),
+        counter: read_u64_le(packet, 8),
+    })
 }
 
 /// A parsed initiation, borrowed from the received buffer.
@@ -133,12 +146,17 @@ pub fn parse_initiation(packet: &[u8]) -> Result<Initiation> {
         )));
     }
     if packet[0] != TYPE_INITIATION {
-        return Err(Error::user(format!("expected initiation (1), got type {}", packet[0])));
+        return Err(Error::user(format!(
+            "expected initiation (1), got type {}",
+            packet[0]
+        )));
     }
     let mut ephemeral = [0u8; 32];
-    ephemeral.copy_from_slice(&packet[initiation_offset::EPHEMERAL..initiation_offset::EPHEMERAL + 32]);
+    ephemeral
+        .copy_from_slice(&packet[initiation_offset::EPHEMERAL..initiation_offset::EPHEMERAL + 32]);
     let mut encrypted_static = [0u8; 48];
-    encrypted_static.copy_from_slice(&packet[initiation_offset::STATIC..initiation_offset::STATIC + 48]);
+    encrypted_static
+        .copy_from_slice(&packet[initiation_offset::STATIC..initiation_offset::STATIC + 48]);
     let mut encrypted_timestamp = [0u8; 28];
     encrypted_timestamp
         .copy_from_slice(&packet[initiation_offset::TIMESTAMP..initiation_offset::TIMESTAMP + 28]);
@@ -167,7 +185,8 @@ pub fn build_initiation(
     let mut out = [0u8; INITIATION_LEN];
     out[..8].copy_from_slice(&header(TYPE_INITIATION, sender));
     out[initiation_offset::EPHEMERAL..initiation_offset::EPHEMERAL + 32].copy_from_slice(ephemeral);
-    out[initiation_offset::STATIC..initiation_offset::STATIC + 48].copy_from_slice(encrypted_static);
+    out[initiation_offset::STATIC..initiation_offset::STATIC + 48]
+        .copy_from_slice(encrypted_static);
     out[initiation_offset::TIMESTAMP..initiation_offset::TIMESTAMP + 28]
         .copy_from_slice(encrypted_timestamp);
     out

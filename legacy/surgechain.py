@@ -42,7 +42,7 @@ USAGE
 -----
   python3 surgechain.py setup \
       --mullvad-account 1234567890123456 \
-      --nm-user 'jams@2gmailcom' --nm-pass '5pvkn8yvqc' \
+      --nm-user 'user@example.com' --nm-pass 'test-password' \
       --location 'Norway/Oslo' \
       --conf ~/Library/Application\\ Support/Surge/Profiles/Test.conf \
       --install-service

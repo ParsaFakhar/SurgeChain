@@ -1,1 +1,3 @@
-fn main() { println!("scaffold"); }
+fn main() {
+    println!("scaffold");
+}

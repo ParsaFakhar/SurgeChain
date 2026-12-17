@@ -28,7 +28,9 @@ impl std::str::FromStr for Level {
             "warn" | "warning" => Ok(Level::Warn),
             "info" => Ok(Level::Info),
             "debug" | "trace" => Ok(Level::Debug),
-            other => Err(format!("unknown log level '{other}' (error|warn|info|debug)")),
+            other => Err(format!(
+                "unknown log level '{other}' (error|warn|info|debug)"
+            )),
         }
     }
 }
@@ -47,16 +49,14 @@ pub fn init(level: Level, log_file: Option<&Path>) -> std::io::Result<()> {
             if let Some(parent) = path.parent() {
                 let _ = crate::util::fs::ensure_private_dir(parent);
             }
-            Some(
-                OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(path)?,
-            )
+            Some(OpenOptions::new().create(true).append(true).open(path)?)
         }
         None => None,
     };
-    let _ = SINK.set(Sink { level, file: Mutex::new(file) });
+    let _ = SINK.set(Sink {
+        level,
+        file: Mutex::new(file),
+    });
     Ok(())
 }
 

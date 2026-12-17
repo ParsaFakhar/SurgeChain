@@ -45,7 +45,8 @@ pub fn ensure_parent(path: &Path) -> io::Result<()> {
 
 /// Atomically replace `path` with `contents`, creating it with `mode`.
 pub fn write_atomic(path: &Path, contents: &[u8], mode: u32) -> Result<()> {
-    ensure_parent(path).map_err(|e| Error::with_source(format!("creating {}", path.display()), e))?;
+    ensure_parent(path)
+        .map_err(|e| Error::with_source(format!("creating {}", path.display()), e))?;
     let tmp = temp_sibling(path);
 
     let result = (|| -> Result<()> {
@@ -82,7 +83,10 @@ pub fn write_atomic(path: &Path, contents: &[u8], mode: u32) -> Result<()> {
 }
 
 fn temp_sibling(path: &Path) -> PathBuf {
-    let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
     let pid = std::process::id();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -124,15 +128,18 @@ pub fn read_text(path: &Path, max_bytes: u64) -> Result<String> {
 /// Copy `path` to `path.bak-<stamp>[-N]`, creating the backup with `mode`.
 /// Returns the backup path.
 pub fn backup_with_stamp(path: &Path, stamp: &str, mode: u32) -> Result<PathBuf> {
-    let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
     let mut candidate = path.with_file_name(format!("{name}.bak-{stamp}"));
     let mut n = 1;
     while candidate.exists() {
         n += 1;
         candidate = path.with_file_name(format!("{name}.bak-{stamp}-{n}"));
     }
-    let contents = fs::read(path)
-        .map_err(|e| Error::with_source(format!("reading {}", path.display()), e))?;
+    let contents =
+        fs::read(path).map_err(|e| Error::with_source(format!("reading {}", path.display()), e))?;
     write_atomic(&candidate, &contents, mode)?;
     Ok(candidate)
 }
@@ -141,7 +148,9 @@ pub fn backup_with_stamp(path: &Path, stamp: &str, mode: u32) -> Result<PathBuf>
 pub fn mode_of(path: &Path) -> Option<u32> {
     #[cfg(unix)]
     {
-        fs::metadata(path).ok().map(|m| m.permissions().mode() & 0o777)
+        fs::metadata(path)
+            .ok()
+            .map(|m| m.permissions().mode() & 0o777)
     }
     #[cfg(not(unix))]
     {
