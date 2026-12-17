@@ -1,170 +1,172 @@
-# LAST_RUN.md — Run 3 cut off by usage limit (not a crash)
+# LAST_RUN.md — Run 4 cut off by usage limit (not a crash). Run 5 = FINAL session.
 
 ## 0. Read this first
-- STATE.md is accurate for slices 1–9 but STALE for slice 10: it was written at the
-  "inspection" stage, before the code existed. True status is §2. Same failure mode
-  as Runs 1–2.
-- Nothing in Run 3 was committed by the agent (no push access). The pushed branch was
-  `2fffa5d "run 2"`. I downloaded the Run-3 workspace and pushed it myself. Verify the
-  §2 markers against the real tree before trusting either document. If the Run-3 files
-  are absent, the workspace was not pushed — say so in one line and stop, do not rebuild.
-- The last file diff I actually saw was `append_managed` in src/surge/mod.rs (separator
-  moved inside the markers). Two edits ran AFTER that diff: a script edit that printed
-  "fixed double wrapping" (should have landed — verify, §3c), and a script edit to
-  tests/surge.rs that FAILED its assert BEFORE writing — tests/surge.rs was NOT modified
-  by it (§4).
-- Remote repo is SHA-256. Never `git init` without `--object-format=sha256`.
+- Run 4 finished slices 10, 11, 12 and ALL of slice 13's code. Only docs, the release
+  build and packaging remain (§4). STATE.md is accurate except the 4 stale spots in §4.1.
+- Nothing was committed by the agent. I pushed the Run-4 workspace. Do the ONE marker
+  check in §1, then TRUST §2 — every item there was confirmed by running code in Run 4.
+  Do not re-verify, re-test, re-read or re-debug anything listed in §2.
+- Exactly ONE test/clippy/fmt gate this whole session (§4 step 7). Run 4's many gates
+  were per-slice protocol gates; only one slice is left, so only one gate is owed.
+- Repo is SHA-256. Never `git init` without `--object-format=sha256`.
 
-## 1. Environment — rebuilt every run, does not survive
-- HOME=/tmp. No cargo/rustc/gcc preinstalled. rustup-init via python3 urllib from
-  https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init, then
+## 1. Marker check (one call) + environment rebuild
+Markers (all must hit; if absent the workspace was not pushed — say so in one line, stop):
+- src/state.rs exists; src/cli.rs contains `Box<SetupArgs>` and `tcp_only`;
+  src/commands/mod.rs contains `tcp_liveness` and `A4 fixed`;
+  src/service.rs contains `argv_for` and `bootout`; tests/state.rs has 10 `#[test]`;
+  CHANGELOG.md has a "LaunchAgent / service" heading; STATE.md says "Run: 4";
+  README.md does NOT exist yet (that is owed work, not a missing push).
+Environment (does not survive; rebuild once):
+- HOME=/tmp. rustup-init via python3 urllib from
+  https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init,
   `-y --default-toolchain stable --profile minimal --no-modify-path` -> Rust 1.100.1.
   `export PATH="$HOME/.cargo/bin:$PATH"` in EVERY shell call.
-- `apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev binutils`.
-- `rustup component add clippy rustfmt` (every run).
-- `cargo clippy --fix` needs `--allow-dirty --allow-no-vcs`.
-- No pgrep/pkill; scan /proc/[0-9]*/comm. Cold builds: `cargo test --no-run` with a long
-  timeout first, then wrap test RUNS in `timeout 120`.
-- `rm -rf legacy/__pycache__` after any Python import (credentials in bytecode).
-- python3 3.11.2, node v20.20.2. No macOS here.
+- `apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev binutils`;
+  `rustup component add clippy rustfmt`.
+- Cold builds: `cargo test --no-run` with a long timeout first, then wrap test RUNS in
+  `timeout 120`. No pgrep/pkill (scan /proc). `rm -rf legacy/__pycache__` after any
+  Python import. python3 3.11.2, node v20.20.2. No macOS.
 
-## 2. True status — do NOT redo
-Slices 1–9 DONE. Slice 10 code COMPLETE; ONE known TEST bug remains (§4). 11–13 TODO.
-Last gate: 117 lib + 13 mullvad + 8 shim + 5 socks5 green; surge 11 pass / 1 fail;
-clippy -D warnings clean; fmt clean. After the §4 fix expect 155 total green.
+## 2. CONFIRMED in Run 4 — do NOT re-check / re-test / re-read / re-debug
+- Surge merger is CORRECT. All three Run-3 fixes verified present (general_has_key;
+  append_managed separator INSIDE markers; single wrap per insertion path). count_key
+  test fix landed. Idempotence, legacy takeover, route merge, permissions all proven.
+  FIVE managed-marker regions per merged profile (banner/General/Proxy/WG/Rule) is BY
+  DESIGN, not duplication. Never re-debug the merger.
+- Shim roundtrip flake: root cause CONFIRMED — src/tun/mod.rs reader does udp.send_to
+  BEFORE stats.down.fetch_add, so an immediate assert races the counter. Test now polls
+  wait_for(5000) like its siblings; implementation unchanged and correct (stats are
+  advisory). Flood test is timing-sensitive. If either flakes once, rerun
+  `cargo test --test shim` only — do not touch src/tun.
+- State layer proven: Python field-name parity + lossless round-trip, 0600 file/0700 dir,
+  wide-file tightening, no temp leftovers, missing/corrupt-file user errors, expanduser.
+  `username` is intentionally VISIBLE in Debug/show (it embeds base_user; Python parity).
+  Do not "fix" that; the test asserts the base_user FIELD is redacted instead.
+- CLI proven by unit tests: Python defaults, --yes defaults FALSE, evict target conflict,
+  --filter choices, closed service-action set, show redacts by default. Exit codes
+  verified: errors 1, verify-fail 2, evict-without-target 1, service-non-mac 1.
+  SURGECHAIN_API_PROXY env fallback is wired (Python _api_proxy parity).
+- service.rs: argv planner + plist rendering unit-tested on Linux (stop/uninstall=bootout
+  A6, restart=kickstart -k, install=bootstrap gui/<uid>, Background, ThrottleInterval 10,
+  current_exe not python, XML-escaped). ALL launchctl runtime behaviour is UNVERIFIED
+  (Mac step B1) — do not attempt launchctl on Linux. install skips non-mac exit 0.
+- A4 is FIXED and pinned by 2 CLI tests: `relay` without --tcp-ports KEEPS configured
+  ports; setup applies 443,80,5001 at runtime. `verify --tcp-only` is implemented
+  (plain TCP connect per port, no handshake/data) and was LIVE-PROBED: TCP 443, 80 and
+  5001 all reachable on 176.125.235.72, exit 0 (sandbox has outbound network). Do not
+  re-probe. That is liveness only — a live WG handshake is still "probable" (B6).
+- Final Run-4 gate ALREADY GREEN: **185 = 137 lib + 13 mullvad + 8 shim + 5 socks5 +
+  10 state + 12 surge**, clippy -D warnings clean, fmt clean, debug build OK. The single
+  Run-5 gate must reproduce exactly this; no exploratory runs before it.
+- HANDOFF/AUDIT.md (156 lines) and SOURCES.md (53) were FULLY read in Run 4. The complete
+  findings→category map is in §5 below — write AUDIT_REPORT.md from it. Open AUDIT.md at
+  most once, only if you need an exact quote/line number.
+- Do NOT re-read legacy/surgechain.py (everything needed is ported and documented).
+  Do NOT re-run the legacy Python suite (Run 2: FAILURES 0; legacy unchanged since).
+  Do NOT redo the dry-run smokes (setup/rotate/show/verify/evict/service all passed;
+  /tmp scratch dirs are gone anyway). Do NOT re-probe Mullvad endpoints (SOURCES.md).
+- CHANGELOG tail corruption was already repaired; entries for slices 1–12 exist.
+- nodemaven::classify substring matching = known limitation; leave it, keep loose tests.
+- Binding gotchas: integration tests see ONLY dev-deps + lib (no clap/serde_json/base64 —
+  such tests are unit tests inside modules). Edit scripts must assert count==1 BEFORE
+  writing; rustfmt RESHAPES Rust targets, so grep the CURRENT text before editing (this
+  bit Run 4 twice; failed asserts wrote nothing). `$B ... | tail; echo $?` reports TAIL's
+  exit code — check exit codes without a pipe. clap: use .err().expect(), not
+  unwrap_err() (needs Debug); big subcommand variants are Boxed (large_enum_variant).
 
-- Slice 7 lint debt cleared (unused TcpStream import auto-removed in tests/socks5.rs).
-- Slice 8 DONE — STATE.md's slice-8 entry is accurate. Files: src/error.rs (Error::Http
-  + http_status()), src/net/mod.rs (NEW), src/mullvad/mod.rs (NEW), src/nodemaven/mod.rs
-  (check_with_target -> net::client_with_auth), tests/mullvad.rs (NEW, 13 tests).
-  Suite was 123 green x2 at slice end.
-- Slice 9 DONE — src/relay.rs (NEW, pick_relay + 15 unit tests). Suite 138 green.
-- CHANGELOG.md EXISTS (slices 1–9 entries). TEST_PLAN.md has the results log + live steps.
-- Slice 10 — src/surge/mod.rs (NEW, ~600 lines) + tests/surge.rs (NEW, 12 tests).
-  util/fs.rs and util/time.rs already had atomic-0600 write / backup / stamp helpers;
-  they were NOT modified — do not edit them. No new deps; Cargo.toml unchanged.
-- examples/dbg.rs was a throwaway debug aid, deleted (`rm -rf examples`). If examples/
-  exists in the tree, delete it.
+## 3. CRITICAL packaging correction (overrides STATE slice-13)
+STATE says to exclude legacy/ from the deliverable — WRONG. tests/surge.rs contains
+`include_str!("../legacy/Test.conf")`; excluding legacy/ breaks `cargo test` in the
+package. The working-tree legacy files are REDACTED (Run 2, H1); the leaked originals
+live only in git history, which is excluded via .git. INCLUDE legacy/. Exclude only
+target/, .git/ and __pycache__.
 
-Markers (all must hit if my push worked):
-- src/net/mod.rs: `normalize_proxy_url`, `client_with_auth`
-- src/mullvad/mod.rs: `register_device`, `fn evict`, manual Debug with `<redacted>`
-- src/relay.rs: `pick_relay`, `weighted_index`
-- src/surge/mod.rs: `append_managed`, `insert_or_append`, `MARKER_OPEN`
-- tests/mullvad.rs: 13 `#[test]`; tests/surge.rs: 12 `#[test]`
-- CHANGELOG.md exists; STATE.md says "Run: 3"; tests/socks5.rs has no TcpStream import.
+## 4. Remaining work (slice 13) — do exactly this, in order
+1. Fix the 4 stale doc spots (grep first; assert count==1):
+   a. CHANGELOG slice-11 bullet starting "- **preserved Python quirks (deliberate):**"
+      currently also says relay always resets the port list. Replace it with:
+      rotate-only quirk bullet + "**bugfix A4 (final sweep):** relay without --tcp-ports
+      keeps the configured ports (Python's argparse default silently reset them); setup
+      still defaults to 443,80,5001 at runtime" + "**improvement E9 (partial):**
+      verify --tcp-only — non-destructive TCP liveness, no handshake/session takeover".
+   b. STATE decisions line "- rotate/relay Python quirks preserved (... relay resets
+      port list) ..." -> rotate-only; A4 FIXED in final sweep.
+   c. STATE slice-11 entry wording "rotate/relay Python quirks preserved" -> rotate only.
+   d. STATE slice-13 + NEXT ACTION: replace the exclude-legacy instruction with §3.
+2. Write README.md (confirmed absent): build/install (cargo build --release), the ten
+   commands with examples, env vars (MULLVAD_ACCOUNT, NODEMAVEN_USER, NODEMAVEN_PASS,
+   SURGECHAIN_API_PROXY), macOS notes (Surge Mac >= 6.11 for block-quic=adaptive;
+   launchctl behaviour probable -> TEST_PLAN B1/B2), security (rotate the leaked creds;
+   --nm-pass discouraged in favour of env/prompt; show --secrets), limitations ->
+   AUDIT_REPORT.md. ~150 lines.
+3. Write AUDIT_REPORT.md at the repo root: three categories, EVERY finding mapped using
+   §5. Never reproduce credential values.
+4. CHANGELOG final pass: replace the "## Not yet ported" section (currently only
+   "- README + final audit report (slice 13).") with a completion note pointing at
+   AUDIT_REPORT.md and HANDOFF/FINAL.md.
+5. TEST_PLAN: append the final entry (185 green; A4 pinned by tests; --tcp-only
+   live-probed on 443/80/5001). Section C2's --tcp-only reference is now valid as-is.
+6. Write HANDOFF/FINAL.md (changelog summary, root causes, assumptions, problems found,
+   sources — include the Run-4 live TCP probe) and rewrite STATE.md whole: Run 5,
+   ALL slices DONE. Docs BEFORE checks, per protocol.
+7. ONE gate, one command, no stopping at first failure: `cargo build --release` (cold
+   LTO build — long timeout, minutes) ; `timeout 120 cargo test --no-fail-fast` (expect
+   185) ; `cargo clippy --all-targets -- -D warnings` ; `cargo fmt --check`. No other
+   test/lint/fmt runs this session. Shim flake once -> rerun that binary only. Style nit
+   -> auto-fix + rerun only the failed command.
+8. Package at the WORKSPACE ROOT:
+   `tar -czf surgechain-2.0.0-src.tar.gz --exclude=project/target --exclude=project/.git
+   --exclude='*__pycache__' project` (relative paths; legacy INCLUDED per §3).
+   present_file the archive. End with the line "PROJECT COMPLETE".
 
-## 3. surge/mod.rs — verify three fixes; repair only what is missing
-All three were applied in Run 3, but I only SAW the diff for (b). Check each:
+## 5. Findings -> category map (from Run-4's full AUDIT read; use directly)
+Category 1 — bugs found & FIXED:
+A1 merge-in-markers (surge). A2 atomic write, never wider than 0600, backup keeps mode.
+A3 reqwest replaces the reader-discard SOCKS5/HTTP stack. A4 relay keeps ports (final
+sweep). A5 state atomic 0600 in 0700 dir. A6 stop=bootout (probable until Mac B1).
+A7/A8 explicit target + --yes only, no newest heuristic, devices hint removed. A9 all 12
+param markers stripped. A10 bounds-safe DNS parser. A11 odd-length checksum safe.
+A12 reqwest status parsing, typed Error::Http, non-2xx errors, no redirects. A13 Result
+everywhere, exit codes only in main. A14 cookie type-3 + mac2 retries. A15 me()
+propagates. A16 no second eviction round. D4 writer thread + write timeout + bounded
+drop queue. D5 supervisor redial off packet path. D6 zero-length frames rejected.
+D7 keepalive 60s. D8 atomic stats. D16 strict serde load errors (partial: version field
+still unused for migrations). A18 redacted in tree, but see Category 3 (git history).
+Category 2 — improvements (no demonstrable bug):
+2048-bit replay window both roles + strict receiver check + u64::MAX counter error
+(Python receiver had NO replay protection — confirmed); sender==0 legal; low-order DH
+rejection; maintained crypto crates pinned to the same KATs + regenerated handshake
+vector; hand-written HMAC-BLAKE2s (hmac crate incompatible), 4 CPython KATs,
+Blake2sMac<U16>; verify --tcp-only (E9 partial); ProcessType Background + ThrottleInterval
+10 (D15); plist runs current_exe, XML-escaped, bootstrap failure = error; validation
+(account digits, pubkey b64-32, device-id percent-encoded, non-zero ports, relay IPv4,
+proxy name); clap parse-time choices/conflicts; redacted Debug impls; injected RNG +
+whitespace-only location error; deterministic banner, remove_managed, route merge+dedup;
+UA on NodeMaven check; pooling; socks5h; Python proxy port defaults 8080/1080 kept.
+Category 3 — known limitations / outstanding:
+A17 cleartext SOCKS5 auth (by design; socks5-tls unverified). USER ACTION: rotate the
+NodeMaven password + re-register the Mullvad device (git history keeps the originals).
+B3 hijack_dns acceptance unverified. B9 adaptive needs Surge Mac >= 6.11. B12 NodeMaven
+UDP ASSOCIATE unverified. B6 live WG handshake unvalidated (TCP liveness only). C1/E6
+keystore opt-in not implemented. C2 --nm-pass visible in ps/history. C3 <=400-char error
+body could echo the account (low). C4 username printed/stored (Python parity). C5
+bridge.log unrotated. C6 show --secrets no warning. D1 resolver/egress geo mismatch.
+D2 10.64.0.1 hardcoded fail-closed. D3 ipv6=false makes self-ip-v6 inert (preserved).
+D9 state+profile not one transaction (atomic writes + backup + idempotent re-run
+mitigate). D10 sleep(1) probe race preserved. D11 disruptive probe default kept
+(--no-wg-check / --tcp-only mitigate). D12 HOL blocking inherent. D13 Python pps ceiling
+unmeasured; Rust removes the interpreter ceiling. D14 IPv4-only dial preserved. E8
+--json not implemented. rotate flags-not-repeated -> defaults preserved. Merge residue:
+old relay /32s accumulate (harmless), user FINAL shadows managed FINAL (warned),
+taken-over dns-server/ipv6 not restored by remove_managed, legacy banner/old DIRECT
+rules remain. bridge SIGINT = default handler. stty echo-off best-effort. ALL launchctl
+runtime probable (B1). Surge profile load untested (B2). Live device create/delete/
+replace untested (C1). nodemaven::classify substring fragility. Shim tests
+timing-sensitive. B1/B2/B4/B5/B7/B8/B10/B11/B13 were confirmed OK and preserved — do not
+"fix" them (MTU 1280, dns-server in [WireGuard], no underlying-proxy on WG, framing,
+NodeMaven grammar, loop prevention).
 
-(a) `general_has_key` helper exists; merge_profile uses
-    `let has_user_routes = general_has_key(&lines, "tun-excluded-routes");`
-
-(b) append_managed is EXACTLY (this is the change I confirmed receiving):
-    fn append_managed(lines: &mut Vec<String>, body: Vec<String>) {
-        ensure_trailing_newline(lines);
-        let mut region = vec![format!("{MARKER_OPEN}\n")];
-        if !lines.is_empty() {
-            // Inside the markers: stripping the region removes the separator too.
-            region.push("\n".to_string());
-        }
-        region.extend(body);
-        region.push(format!("{MARKER_CLOSE}\n"));
-        lines.extend(region);
-    }
-    WRONG variant: blank pushed BEFORE `region.extend(wrapped(body))` -> one extra
-    blank line accumulates before the appended [WireGuard mullvad] on every merge.
-
-(c) DOUBLE-WRAP FIX — grep for `wrapped(body.to_vec())` inside insert_or_append.
-    Correct: insert_or_append takes an UNwrapped body; existing section ->
-    `let block = wrapped(body.to_vec());` inserted at section end; missing section ->
-    content = [format!("[{name}]\n")] + body, then append_managed(lines, content).
-    merge_profile call sites pass `&general_block(p, !has_user_routes)`, `&proxy_block(p)`,
-    `&rule_block(p)` — NO outer `&wrapped(...)`. WG: `append_managed(&mut lines,
-    wireguard_section(p))`.
-    WRONG variant: call sites pass `&wrapped(...)` AND append_managed wraps again ->
-    nested `# >>>` markers -> orphan `# <<<` lines accumulate per merge.
-
-Symptom map (do not re-derive): extra blank line per merge = (b) missing; nested/open
-markers or orphan `# <<<` after the banner = (c) missing. Ground truth with all three:
-render_full = 48 lines and merge(full) == full byte-identical. After any repair run
-`cargo clippy --fix --allow-dirty --allow-no-vcs` (Run 3 also landed two
-trim_split_whitespace auto-fixes in this file) then `cargo fmt`.
-
-## 4. The ONE remaining failure — TEST bug, the merger is CORRECT
-tests/surge.rs::legacy_python_template_is_taken_over_without_duplicates fails:
-`assert_eq!(count(&out, "tun-excluded-routes"), 1, "route line duplicated")` -> left 2.
-CONFIRMED cause: count() counts raw substrings; legacy/Test.conf contains the COMMENT
-"# (tun-excluded-routes only affects the VIF; ..." which mentions the key. The merged
-profile has exactly one real key line. Fix the TEST, not the code:
-1. Add after fn count():
-    fn count_key(hay: &str, key: &str) -> usize {
-        hay.lines()
-            .filter(|l| {
-                let t = l.trim();
-                !t.starts_with('#')
-                    && t.split_once('=').map(|(k, _)| k.trim() == key).unwrap_or(false)
-            })
-            .count()
-    }
-2. Switch TWO call sites to count_key: the legacy-test assert (the one with the
-   "route line duplicated" message) and the bare
-   `assert_eq!(count(&out, "tun-excluded-routes"), 1);` in
-   user_tun_excluded_routes_are_merged_not_replaced.
-GOTCHA that killed the Run-3 attempt: the edit script targeted that bare assert WITH
-`// Re-merge must not append the route twice.` on the SAME line. In the real file the
-comment is on the FOLLOWING line. The assert (count=0) fired BEFORE the temp-file
-write, so NOTHING from that script landed — count_key does NOT exist yet. Grep the
-real lines first and target the bare assert without any comment.
-Also: the heredoc failed but the gate commands after it were newline-separated (not
-&&-chained), so they ran anyway; the traceback at the end of the Run-3 log is the edit
-failing, not the tests. Expected after the fix: 117+13+8+5+12 = 155 green.
-
-## 5. Slice-10 handoff docs still owed (write right after the gate passes)
-- CHANGELOG.md slice-10 entry: A1 fixed (managed-block merge, unrelated lines
-  byte-for-byte, legacy marker-less takeover without duplicates, tun-excluded-routes
-  MERGED into the user's line with dedup, idempotent merge, deterministic banner with
-  no timestamp); A2 fixed (atomic write, mode preserved but never wider than 0600,
-  stamped backup keeps the original mode); remove_managed strips markers + legacy
-  artifacts + the relay /32 from the user's route line; validation added (relay IPv4
-  parse, non-zero ports, non-empty proxy name). Known limitations, state honestly:
-  old relay /32s accumulate in the user's route line across rotations (harmless
-  Mullvad IPs); a user FINAL rule shadows managed FINAL,Mullvad (warned, never
-  reordered); taken-over dns-server/ipv6 are NOT restored by remove_managed (backup
-  holds originals); legacy banner comments and old-relay IP-CIDR DIRECT rules remain.
-- TEST_PLAN.md: slice-10 results (preservation, idempotence, legacy takeover, route
-  merge, rotation, FINAL ordering, remove, permissions/backup, dry-run, CRLF, missing
-  sections) + NOT proven: Surge actually loading the merged profile (Mac step B2).
-- Rewrite STATE.md whole: Run 4, slice 10 DONE, slice 11 next.
-
-## 6. Binding facts / decisions / gotchas
-Unchanged from Run 2 §5–6 and STATE.md: socks5h everywhere; Mullvad endpoints valid;
-MTU 1280; dns-server inside [WireGuard] essential; no underlying-proxy on the WG
-policy; eviction explicit --yes + explicit target only; Surge merge inside markers;
-keep state.json field names; probe disruptive default + TCP-only mode; Responder pub,
-test-only; Python crypto correct; HMAC-BLAKE2s hand-written, KAT-pinned. New this run:
-- serde_json Map sorts keys alphabetically (no preserve_order) — assert with .contains,
-  never exact multi-key JSON strings.
-- Integration tests see only dev-deps + the lib (serde_json/base64 are NOT dev-deps —
-  build fixtures with format!, verify keys via Keypair round-trips).
-- Owned TcpStream needs `let mut` for .read(); &TcpStream Write needs a mut binding.
-- Managed-region separators must live INSIDE the markers; wrap exactly once per
-  insertion path (§3). Count config KEYS by parsing lines, not substrings (§4).
-
-## 7. Outstanding debt
-1. §4 fix + §5 docs; then slices 11 (CLI+state), 12 (service), 13 (final sweep).
-2. Stubs remaining: cli.rs, commands/mod.rs, main.rs (println), service.rs, state.rs.
-3. nodemaven::classify substring matching — known limitation, keep loose tests.
-4. USER ACTION still outstanding: rotate the NodeMaven password; delete/re-register the
-   Mullvad device (git history keeps the leaked creds).
-5. Untested labels to keep: hijack_dns acceptance, NodeMaven UDP ASSOCIATE, everything
-   macOS, live Mullvad response shapes, live relay list, Surge acceptance of the merge.
-
-## 8. NEXT ACTION
-Verify §2 markers -> rebuild env (§1) -> check/repair §3 (a)(b)(c) -> apply §4 -> ONE
-gate: cargo test (expect 155 green) + clippy --all-targets -- -D warnings + fmt --check
--> write §5 docs -> STATE.md Run 4, slice 10 DONE -> slice 11: read legacy
-load_state/save_state/_creds/argparse first; keep state.json field names; atomic 0600;
-clap CLI for setup rotate relay verify devices locations service bridge (+ evict:
-explicit target + --yes, no implicit newest). Do not redo slices 1–9. Do not re-debug
-the surge merge — the only real bugs were §3(b) and §3(c), both diagnosed.
+## 6. NEXT ACTION
+§4 in order. Do not redo slices 1–12. Do not re-verify §2. One gate. Then package,
+present, "PROJECT COMPLETE". Do not ask me anything.

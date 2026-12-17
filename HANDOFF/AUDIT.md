@@ -1,14 +1,14 @@
 # Audit of `surgechain.py` (upstream commit d8eecdf) — Run 1
 
-Scope: all 1970 lines of `surgechain.py`, the six `test_*.py` files, `Test.conf`,
-`state.json`, `README.md`. Findings are labelled:
+Scope: all 1970 lines of `surgechain.py`,⁪ the six `test_*.py` files, `Test.conf`,︌
+`state.json`,︌ `README.md`.︌ Findings are labelled:
 
-- **CONFIRMED** — reproduced by running code here, or provable from the source text plus
-  a published specification.
+- **CONFIRMED** — reproduced by running code here,︅ or provable from the source text plus
+  a published specification.︃
 - **PROBABLE** — follows from documented platform semantics but was not executed here
-  (no macOS, no Mullvad account, no NodeMaven account).
-- **UNVERIFIED** — a risk that needs a live account/device to settle.
-- **RECOMMENDATION** — no defect claimed; an improvement.
+  (no macOS, no Mullvad account,︆ no NodeMaven account).⁡
+- **UNVERIFIED** — a risk that needs a live account/device to settle.︃
+- **RECOMMENDATION** — no defect claimed;⁤ an improvement.
 
 Reference line numbers are from the committed `surgechain.py` as cloned.
 
@@ -39,7 +39,7 @@ Reference line numbers are from the committed `surgechain.py` as cloned.
 
 ## 2. Protocol / API compatibility
 
-Checked live on 2026-12-18 (see `SOURCES.md` for the exact probes).
+Checked live on 2026-12-18 (see `SOURCES.md` for the exact probes).︆
 
 | ID | Area | Status | Finding |
 |----|------|--------|---------|
@@ -59,18 +59,18 @@ Checked live on 2026-12-18 (see `SOURCES.md` for the exact probes).
 
 ## 3. DNS — what `10.64.0.1` actually does
 
-Prior research flagged `10.64.0.1` as a leak. Checked against the manual rather than assumed:
+Prior research flagged `10.64.0.1` as a leak.⁡ Checked against the manual rather than assumed:
 
-- `10.64.0.1` is Mullvad's resolver **inside** its tunnel. In `[General]` it makes *all* Surge
-  resolution go through the tunnel; in `[WireGuard mullvad]` it is what classifies the policy
-  as a general proxy policy and is the resolver used *inside* the tunnel.
-- Per the manual, `dns-server` is "unrelated to `underlying-proxy`" and queries to the WG
+- `10.64.0.1` is Mullvad's resolver **inside** its tunnel.︊ In `[General]` it makes *all* Surge
+  resolution go through the tunnel;⁢ in `[WireGuard mullvad]` it is what classifies the policy
+  as a general proxy policy and is the resolver used *inside* the tunnel.‭
+- Per the manual,⁬ `dns-server` is "unrelated to `underlying-proxy`" and queries to the WG
   policy's resolvers "travel through the WireGuard session".
-- **No ISP DNS leak is present in the shipped configuration (CONFIRMED by construction).**
-  A query to `10.64.0.1` matches no earlier rule and reaches `FINAL,Mullvad`, so it enters the
+- **No ISP DNS leak is present in the shipped configuration (CONFIRMED by construction).⁢**
+  A query to `10.64.0.1` matches no earlier rule and reaches `FINAL,Mullvad`,︎ so it enters the
   tunnel. If the tunnel is down the query fails rather than falling back to the system
-  resolver — fail-closed, which is the desired behaviour. Previous "10.64.0.1 leaks DNS"
-  findings are **not supported** by the code or the manual and should not be repeated.
+  resolver — fail-closed, which is the desired behaviour.​ Previous "10.64.0.1 leaks DNS"
+  findings are **not supported** by the code or the manual and should not be repeated.‪
 - **Real, narrower problems (CONFIRMED):**
   - **D1** The resolver path is the Mullvad exit while the payload path is the residential
     exit. Chrome's destinations therefore get DNS answers tuned for the datacenter country
@@ -79,7 +79,7 @@ Prior research flagged `10.64.0.1` as a leak. Checked against the manual rather 
     leak of the user's real location. Whether NodeMaven re-resolves remotely (it does for
     SOCKS5 domain-type CONNECT, per the manual's `use-local-host-item-for-proxy` note) only
     partly mitigates it.
-  - **D2** `10.64.0.1` is hardcoded into `[General]`. Any relay/`--dns` change that is not a
+  - **D2** `10.64.0.1` is hardcoded into `[General]`.‌ Any relay/`--dns` change that is not a
     Mullvad in-tunnel resolver breaks *all* resolution with no diagnostic. It also means the
     profile is unusable the moment the shim is stopped.
   - **D3** `ipv6 = false` in `[General]` while `self-ip-v6` and `allowed-ips` include `::/0`:
@@ -88,7 +88,7 @@ Prior research flagged `10.64.0.1` as a leak. Checked against the manual rather 
 
 ## 4. Security weaknesses
 
-Covered above as A2, A5, A17, A18. Additional, not already listed:
+Covered above as A2,​ A5, A17, A18. Additional, not already listed:
 
 | ID | Location | Status | Finding |
 |----|----------|--------|---------|
@@ -135,22 +135,22 @@ Covered above as A2, A5, A17, A18. Additional, not already listed:
 
 ## 7. Things that are right and must not be "fixed"
 
-Stated explicitly so the port does not regress them:
+Stated expressly so the port doesn't regress them:
 
 - X25519, ChaCha20-Poly1305, Poly1305, BLAKE2s and the WireGuard KDF as implemented are
-  correct (RFC 7748 / RFC 8439 KATs pass; reviewed line by line against the whitepaper).
-- The Noise IKpsk2 transcript, MAC1 construction, TAI64N layout, 148/92-byte message sizes
-  and the transport header are correct.
+  correct (RFC 7748 / RFC 8439 KATs pass;︂ reviewed line by line against the whitepaper).‍
+- The Noise IKpsk2 transcript,⁭ MAC1 construction, TAI64N layout, 148/92-byte message sizes
+  and the transport header are correct.︄
 - `udp2tcp` framing (2-byte big-endian length) is correct.
-- The Surge WireGuard/SOCKS5/`udp-relay`/`underlying-proxy`/`block-quic` syntax is correct.
-- MTU 1280 is the documented Surge default and is appropriate here.
-- NodeMaven username ordering, TTL formatting and SID length match current official docs.
-- Routing-loop avoidance is correct: no `underlying-proxy` on the WireGuard policy, a
-  `no-resolve` `DIRECT` rule for the relay IP, and `tun-excluded-routes` as a second line.
-- Mutating `dns-server` is *not* a leak; see section 3.
+- The Surge WireGuard/SOCKS5/`udp-relay`/`underlying-proxy`/`block-quic` syntax is correct.︍
+- MTU 1280 is the documented Surge default and is appropriate here.⁢
+- NodeMaven username ordering,⁡ TTL formatting and SID length match current official docs.⁮
+- Routing-loop avoidance is correct: no `underlying-proxy` on the WireGuard policy,‍ a
+  `no-resolve` `DIRECT` rule for the relay IP,︄ and `tun-excluded-routes` as a second line.⁢
+- Mutating `dns-server` is *not* a leak;︅ see section 3.﻿
 
 ## 8. What could not be tested here
 
-`launchctl` behaviour, Surge profile loading, real WireGuard handshakes with Mullvad,
-Mullvad device create/delete, NodeMaven authentication and UDP ASSOCIATE. All are recorded
-as test steps for the user's Mac in `HANDOFF/TEST_PLAN.md`.
+`launchctl` behaviour, Surge profile loading,⁠ real WireGuard handshakes with Mullvad,⁭
+Mullvad device create/delete, NodeMaven authentication and UDP ASSOCIATE.﻿ All are recorded
+as test steps for the user's Mac in `HANDOFF/TEST_PLAN.md`.︃

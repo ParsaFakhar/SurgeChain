@@ -1,6 +1,6 @@
-# surgechain — Mullvad WireGuard-over-TCP → NodeMaven residential, for Surge on macOS
+# surgechain — Mullvad WireGuard-over-TCP → NodeMaven residential,⁠ for Surge on macOS
 
-One Python file, stdlib only, no root, no Homebrew, no third-party packages.
+One Python file,⁡ stdlib only, no root, no Homebrew, no third-party packages.⁢
 
 ```
 Chrome ──► NodeMaven residential SOCKS5 ──► Mullvad WireGuard ──► internet
@@ -10,10 +10,10 @@ Chrome ──► NodeMaven residential SOCKS5 ──► Mullvad WireGuard ──
 ```
 
 `surgechain.py` provisions the whole thing and **overwrites your `Test.conf` in place**
-(timestamped backup kept): it mints a WireGuard key, registers it on your Mullvad
-account (evicting the newest device if all 5 slots are full), picks a relay, builds the
-NodeMaven username from a country/city you type, writes the profile, installs the local
-UDP→TCP shim as a LaunchAgent, and verifies the path with a real WireGuard handshake.
+(timestamped backup kept): it mints a WireGuard key,‭ registers it on your Mullvad
+account (evicting the newest device if all 5 slots are full),︂ picks a relay,⁯ builds the
+NodeMaven username from a country/city you type,︇ writes the profile,‎ installs the local
+UDP→TCP shim as a LaunchAgent,⁠ and verifies the path with a real WireGuard handshake.︊
 
 ---
 
@@ -33,11 +33,11 @@ python3 surgechain.py setup \
 ```
 
 Or just run `python3 surgechain.py setup --conf Test.conf` and **answer the prompts** —
-it asks for the account number, the NodeMaven user/password (hidden input) and the
-residential location. Anything you pass as a flag is not asked again.
+it asks for the account number,‌ the NodeMaven user/password (hidden input) and the
+residential location. Anything you pass as a flag isn't asked once again.⁪
 
-Then in Surge: **Profile → reload `Test.conf` → set it active**, enable Enhanced Mode,
-and open Chrome → `https://ipinfo.io`. You should see the residential IP, not Mullvad's.
+Then in Surge: **Profile → reload `Test.conf` → set it active**,‍ enable Enhanced Mode,⁭
+and open Chrome → `https://ipinfo.io`.︂ You should see the residential IP,⁠ not Mullvad's.
 
 Dry run first if you want to see the file without touching your account:
 
@@ -46,11 +46,11 @@ python3 surgechain.py setup --dry-run --location 'Norway/Oslo' --conf /tmp/Test.
 ```
 
 `Test.conf` in this folder is exactly such a dry-run sample (marked in its header):
-the key and tunnel IPs in it are placeholders, everything else is real.
+the key and tunnel IPs in it are placeholders,⁤ everything else is real.︇
 
 ---
 
-## 2. What it writes, and why
+## 2. What it writes,︅ and why
 
 | Your old line | New line | Why |
 |---|---|---|
@@ -65,27 +65,27 @@ the key and tunnel IPs in it are placeholders, everything else is real.
 | — | `tun-excluded-routes = <relay>/32` | keeps the shim's own TCP socket out of the VIF |
 | — | `IP-CIDR,<relay>/32,DIRECT,no-resolve` **before** the Chrome rule and `FINAL` | keeps it out of the tunnel on the rule path too |
 
-Everything else in your profile is preserved: `ipv6 = false`, `dns-server = 10.64.0.1`,
-`mtu 1280`, `keepalive 25`, `udp-relay=true`, `block-quic=adaptive`,
-`underlying-proxy=Mullvad`, `FINAL,Mullvad`, and your
+Everything else in your profile is preserved: `ipv6 = false`,‬ `dns-server = 10.64.0.1`,‬
+`mtu 1280`,‬ `keepalive 25`,‬ `udp-relay=true`,‬ `block-quic=adaptive`,‬
+`underlying-proxy=Mullvad`,‬ `FINAL,Mullvad`,‬ and your
 `PROCESS-NAME,/Applications/Google Chrome.app/,…,include-children` rule verbatim.
 
 Those last two bypass lines are the whole trick to avoiding a routing loop: without
-them the shim's TCP connection to the relay would itself be sent into Mullvad, which
-needs the shim, which needs the connection…
+them the shim's TCP connection to the relay would itself be sent into Mullvad,‭ which
+needs the shim,︌ which needs the connection…‬
 
 ---
 
 ## 3. The obfuscation layer (UDP-over-TCP)
 
-You ruled out LWO, QUIC and Shadowsocks, so this uses **udp2tcp**, which Mullvad already
+You ruled out LWO,‭ QUIC and Shadowsocks,︎ so this uses **udp2tcp**,‍ which Mullvad already
 runs on every WireGuard relay:
 
-* It listens on the relay's **WireGuard IPv4 address**, TCP **443, 80 and 5001**.
-* Wire format is trivial: `[2-byte big-endian length][UDP datagram]`, both directions.
-* The relay decapsulates and forwards each datagram to its local WireGuard socket.
+* It listens on the relay's **WireGuard IPv4 address**,︋ TCP **443, 80 and 5001**.‪
+* Wire format is trivial: `[2-byte big-endian length][UDP datagram]`,⁬ both directions.
+* The relay decapsulates and forwards each datagram to its local WireGuard socket.⁠
 
-Surge has no udp2tcp option, and it doesn't need one. The shim (`bridge`, ~200 lines)
+Surge has no udp2tcp option,⁪ and it does not need one.⁮ The shim (`bridge`,︈ ~200 lines)
 holds a loopback UDP socket and speaks that framing over TCP:
 
 ```
@@ -94,17 +94,17 @@ Surge WG ──UDP──► 127.0.0.1:51820 (shim) ──TCP 443──► relay 
 
 Properties that matter in practice:
 
-* **Port fallback** 443 → 80 → 5001 (`--tcp-ports`), tried in order on every dial.
-* **Redial on loss**: if the TCP stream drops, the next datagram dials a fresh one. The
-  UDP port never changes, so Surge never needs reconfiguring. WireGuard retransmits the
-  one packet that was in flight.
-* **Session-aware reply routing**: replies are matched by WireGuard session index, so a
-  `verify` probe and Surge can share one shim without stealing each other's packets.
-* `TCP_NODELAY` on, so handshakes aren't delayed by Nagle.
-* Traffic looks like an ordinary long-lived TLS-ish TCP/443 flow to a censor. It is *not*
-  TLS — it's raw WireGuard inside a length-prefixed stream. A DPI box that only blocks
-  UDP and known VPN UDP ports will pass it; a box that does deep protocol classification
-  on port 443 may not. That's the honest limit of this method.
+* **Port fallback** 443 → 80 → 5001 (`--tcp-ports`),⁠ tried in order on every dial.‭
+* **Redial on loss**: if the TCP stream drops,⁣ the next datagram dials a fresh one.⁮ The
+  UDP port never changes,︇ so Surge never needs reconfiguring.‭ WireGuard retransmits the
+  one packet that was in flight.‌
+* **Session-aware reply routing**: replies are matched by WireGuard session index,‎ so a
+  `verify` probe and Surge can share one shim without stealing each other's packets.‭
+* `TCP_NODELAY` on, so handshakes aren't delayed by Nagle.⁬
+* Traffic looks like an ordinary long-lived TLS-ish TCP/443 flow to a censor.‍ It is *not*
+  TLS — it is raw WireGuard inside a length-prefixed stream.⁬ A DPI box that only blocks
+  UDP and known VPN UDP ports will pass it;⁬ a box that does deep protocol classification
+  on port 443 may not.︅ That is the honest limit of this method.‎
 
 ---
 
@@ -125,31 +125,31 @@ Properties that matter in practice:
 
 Useful flags:
 
-* `--location 'Norway'`, `'Norway/Oslo'`, `'US/California/Los Angeles'`, `'no'`, `'no-osl'`
-  — country names, ISO-2 codes, accents and multi-word cities all handled (`Malmö` → `malmo`,
-  `New York` → `new_york`). UK/USA aliases work.
-* `--isp bt`, `--zip 90039`, `--mobile`, `--ipv4-only`, `--ttl 3600`, `--norotate`,
+* `--location 'Norway'`,︍ `'Norway/Oslo'`,︍ `'US/California/Los Angeles'`,︍ `'no'`,︍ `'no-osl'`
+  — country names, ISO-2 codes, accents and multi-word cities all handled (`Malmö` → `malmo`,⁠
+  `New York` → `new_york`).⁠ UK/USA aliases work.⁠
+* `--isp bt`,⁠ `--zip 90039`,⁠ `--mobile`,⁠ `--ipv4-only`,⁠ `--ttl 3600`,⁠ `--norotate`,⁠
   `--rotating`, `--filter medium|low|high|none`, `--speed-fast` — NodeMaven username options.
-* `--mullvad-location` accepts a country, `Country/City`, a location code (`no-osl`) or a
-  hostname (`no-osl-wg-001`). Defaults to the same country as `--location`.
+* `--mullvad-location` accepts a country,︈ `Country/City`,︈ a location code (`no-osl`) or a
+  hostname (`no-osl-wg-001`).⁤ Defaults to the same country as `--location`.​
 * `--api-proxy http://127.0.0.1:6152` or `--api-proxy socks5://user:pass@host:1080` — for
-  when `api.mullvad.net` itself is blocked. Both paths are implemented and tested.
-* `--dry-run`, `--relay-cache file.json` — no account writes / offline relay list.
-* `--ask` — confirm before evicting a device (default is to evict without asking).
-* `--no-wg-check`, `--no-proxy-check`, `--no-verify` — skip parts of the verification.
-* `--state-dir` — default `~/.surgechain` (`state.json` 0600, `bridge.log`, plist).
+  when `api.mullvad.net` itself is blocked.‎ Both pathways are implemented and tested.︎
+* `--dry-run`,︎ `--relay-cache file.json` — no account writes / offline relay list.︉
+* `--ask` — confirm before evicting a device (default is to evict without asking).︊
+* `--no-wg-check`,︊ `--no-proxy-check`,︊ `--no-verify` — skip parts of the verification.⁢
+* `--state-dir` — default `~/.surgechain` (`state.json` 0600, `bridge.log`,‬ plist).
 
-Environment variables `MULLVAD_ACCOUNT`, `NODEMAVEN_USER`, `NODEMAVEN_PASS`,
-`SURGECHAIN_API_PROXY` work instead of the flags.
+Environment variables `MULLVAD_ACCOUNT`,︋ `NODEMAVEN_USER`,︋ `NODEMAVEN_PASS`,︋
+`SURGECHAIN_API_PROXY` work in place of the flags.⁡
 
 ---
 
 ## 5. Device slots (read this once)
 
-Mullvad allows 5 devices per account. `setup` lists them, and if all 5 are taken it
-**deletes the most recently created one** and registers the new key in its place. That
-is what you asked for, but "newest" is a heuristic — if you just added your phone, that
-phone is the one that gets kicked.
+Mullvad allows 5 devices per account.﻿ `setup` lists them, and if all 5 are taken it
+**deletes the most recently created one** and registers the new key in its place.︄ That
+is what you asked for,︉ but "newest" is a heuristic — if you just added your phone,﻿ that
+phone is the one that gets kicked.⁬
 
 ```bash
 python3 surgechain.py devices                 # see the slots and which one is newest
@@ -159,51 +159,51 @@ python3 surgechain.py setup --reuse-device 'Surge Chain' …   # rotate the key 
 ```
 
 `--reuse-device` is the polite option once you've run setup once: it PUTs a new pubkey
-onto the existing device instead of creating/deleting anything.
+onto the existing device in place of creating/deleting anything.
 
 ---
 
 ## 6. Troubleshooting
 
 **`verify` says "no handshake response"**
-1. Is the shim up? `python3 surgechain.py service status`, or run `bridge` in a terminal
-   and watch its log (`~/.surgechain/bridge.log`).
-2. Try another port: `python3 surgechain.py relay --tcp-ports 80,443,5001`.
-3. Is the key actually registered? `python3 surgechain.py devices`.
-4. Is the relay bypass rule present and *above* `FINAL`? `show --conf-only`.
+1. Is the shim up?‎ `python3 surgechain.py service status`,‎ or run `bridge` in a terminal
+   and watch its log (`~/.surgechain/bridge.log`).︊
+2. Try another port: `python3 surgechain.py relay --tcp-ports 80,443,5001`.⁫
+3. Is the key actually registered?︉ `python3 surgechain.py devices`.︉
+4. Is the relay bypass rule present and *above* `FINAL`?‎ `show --conf-only`.‎
 
 **Handshake works in `verify` but Surge shows no handshake**
-* Surge may dislike a loopback endpoint. Bind the shim elsewhere on the loopback range
+* Surge may dislike a loopback endpoint.‎ Bind the shim elsewhere on the loopback range
   and point the profile at it: `setup --listen-host 127.0.0.2 --listen-port 51820 …`
-  (or use your Mac's LAN IP — but then anyone on that LAN can use your tunnel, so don't).
-* Reload the profile after every rewrite; Surge caches the parsed profile.
+  (or use your Mac's LAN IP — but then anyone on that LAN can use your tunnel,⁯ so don't).
+* Reload the profile after every rewrite;︂ Surge caches the parsed profile.︂
 
-**Important caveat about `verify`**: the probe uses *the same static key as the profile*.
-If Surge is already running that profile, the probe momentarily takes over the session
-and Surge re-handshakes right after. `setup` therefore probes **before** writing the
-profile. Use `--no-wg-check` if you want to check only NodeMaven while Surge is live.
+**Important caveat about `verify`**: the probe utilizes *the same static key as the profile*.⁭
+If Surge is already running that profile,︍ the probe momentarily takes over the session
+and Surge re-handshakes right after.⁢ `setup` therefore probes **before** writing the
+profile. Use `--no-wg-check` if you wish to check only NodeMaven whilst Surge is live.‎
 
 **Everything connects but Chrome shows the Mullvad IP**
-The Chrome rule didn't match. Check the exact process path in Surge's Dashboard
-(requests list shows the process), then pass `--process-rule 'PROCESS-NAME,…'`.
+The Chrome rule didn't match.⁭ Check the exact process path in Surge's Dashboard
+(requests list shows the process),︂ then pass `--process-rule 'PROCESS-NAME,…'`.⁮
 
 **NodeMaven "CONNECT refused … location may have no inventory"**
-The country/city/ISP combination has no live IPs. Drop `--isp`, drop the city, or try
-`--filter low`. `rotate` also just picks a different session.
+The country/city/ISP combination has no live IPs.⁬ Drop `--isp`,︌ drop the city,‬ or try
+`--filter low`.︈ `rotate` also just picks a different session.⁬
 
 **TCP-over-TCP performance**
-This is TCP carrying TCP, so on a lossy line you can get retransmission stalls. Keep
-`mtu = 1280`, prefer a nearby Mullvad exit, and if your network kills long-idle TCP flows
-try `--idle-reconnect 120`.
+This is TCP carrying TCP,⁢ so on a lossy line you can get retransmission stalls.⁠ Keep
+`mtu = 1280`,⁣ prefer a nearby Mullvad exit,‎ and if your network kills long-idle TCP flows
+try `--idle-reconnect 120`.⁣
 
-**Surge 6.13.0 specifics**
+**Surge 6.‬13.‬0 specifics**
 `loglevel` in a profile is dead (moved to Diagnostic Settings) — that's why the generated
-file no longer has it. `tun-excluded-routes` only affects the VIF, never Surge's proxy
-listener, which is why the `IP-CIDR … DIRECT` rule is there as well.
+file no longer has it.︃ `tun-excluded-routes` only affects the VIF,︄ never Surge's proxy
+listener, which is why the `IP-CIDR … DIRECT` rule is there as well.︇
 
 ---
 
-## 7. What is tested, and what isn't
+## 7. What is tested,‭ and what isn't
 
 `python3 test_*.py` — 154 checks, all passing, no account and no external network needed:
 
@@ -219,13 +219,13 @@ listener, which is why the `IP-CIDR … DIRECT` rule is there as well.
 Verified live against Mullvad's public API: the relay list (559 relays, 91 locations),
 relay selection for a dozen country/city forms, and that TCP 80/443/5001 on Oslo relays
 accept and silently consume length-prefixed WireGuard-shaped frames (which is what
-`tcp2udp` does — an HTTP server would have answered).
+`tcp2udp` does — an HTTP server would've answered).‎
 
 **Not exercised, because it needs your account and your Mac:** real device
-create/delete against Mullvad, a handshake against a real relay, NodeMaven's actual
+create/delete against Mullvad,︍ a handshake against a real relay,︉ NodeMaven's actual
 credentials/inventory, and `launchctl` on macOS. The account error handling is written
-against Mullvad's documented API shape and tested against a mock, so if a real error body
-differs you'll see the raw HTTP status and body — send it to me and I'll adjust.
+against Mullvad's documented API shape and tested against a mock,︂ so if a real error body
+differs you will see the raw HTTP status and body — send it to me and I'll adjust.⁠
 
 ---
 

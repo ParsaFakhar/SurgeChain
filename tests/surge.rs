@@ -75,6 +75,18 @@ fn count(hay: &str, needle: &str) -> usize {
     hay.match_indices(needle).count()
 }
 
+fn count_key(hay: &str, key: &str) -> usize {
+    hay.lines()
+        .filter(|l| {
+            let t = l.trim();
+            !t.starts_with('#')
+                && t.split_once('=')
+                    .map(|(k, _)| k.trim() == key)
+                    .unwrap_or(false)
+        })
+        .count()
+}
+
 #[test]
 fn new_file_renders_a_complete_profile() {
     let out = render_full(&params()).unwrap();
@@ -166,7 +178,7 @@ fn legacy_python_template_is_taken_over_without_duplicates() {
         1
     );
     assert_eq!(
-        count(&out, "tun-excluded-routes"),
+        count_key(&out, "tun-excluded-routes"),
         1,
         "route line duplicated"
     );
@@ -181,7 +193,7 @@ fn user_tun_excluded_routes_are_merged_not_replaced() {
     let p = params();
     let out = merge_profile(USER_PROFILE, &p).unwrap();
     assert!(out.contains("tun-excluded-routes = 192.168.0.0/16, 10.0.0.0/8, 176.125.235.72/32"));
-    assert_eq!(count(&out, "tun-excluded-routes"), 1);
+    assert_eq!(count_key(&out, "tun-excluded-routes"), 1);
     // Re-merge must not append the route twice.
     let twice = merge_profile(&out, &p).unwrap();
     assert_eq!(

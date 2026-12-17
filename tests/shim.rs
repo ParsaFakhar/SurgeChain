@@ -80,8 +80,14 @@ fn datagrams_roundtrip_through_the_shim() {
     let c = client();
     c.send_to(b"hello-wireguard", shim.local_addr()).unwrap();
     assert_eq!(recv_payload(&c), b"reply-from-relay");
-    let st = shim.stats();
-    assert!(st.up >= 1 && st.down >= 1, "{st:?}");
+    assert!(
+        wait_for(5000, || {
+            let st = shim.stats();
+            st.up >= 1 && st.down >= 1
+        }),
+        "{:?}",
+        shim.stats()
+    );
     shim.wait().unwrap();
     assert_eq!(server.join().unwrap(), b"hello-wireguard");
 }

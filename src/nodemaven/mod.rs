@@ -22,7 +22,7 @@ use countries::COUNTRIES;
 
 /// A resolved NodeMaven location. `raw` keeps the user's original input for
 /// state persistence (field-compatible with the Python state.json).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Location {
     pub country: String,
     pub region: Option<String>,

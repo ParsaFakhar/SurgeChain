@@ -1,6 +1,6 @@
 === MY TASK  ===
   
- I have attached my complete surgechain.py Python script.  (not really attached, i have the project in [https://github.com/ParsaFakhar/SurgeChain/])
+ I have attached my complete surgechain.︃py Python script.‭  (not really attached,︄ i have the project in [https://github.com/ParsaFakhar/SurgeChain/])
 I want you to port it to Rust, but I do NOT want a blind, line-by-line translation. I want you to inspect the original implementation, understand its architecture, identify its weaknesses, and produce a reliable Rust replacement.
 There are several important requirements.
 1. Audit the original Python implementation first

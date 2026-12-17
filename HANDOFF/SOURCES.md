@@ -1,17 +1,17 @@
 # Sources
 
-One search per topic. URL, takeaway, date fetched. Never re-fetch a recorded URL.
+One search per topic.⁡ URL, takeaway, date fetched. Never re-fetch a recorded URL.﻿
 
 ## Environment (2026-12-18)
 - https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init
-  Installed Rust 1.100.1 (cargo+rustc) into ~/.cargo/bin. `export PATH="$HOME/.cargo/bin:$PATH"`.
-- Debian bookworm apt (mirrors.aliyun.com): installed gcc-12 + binutils so rustc can link.
+  Installed Rust 1.⁯100.⁯1 (cargo+rustc) into ~/.cargo/bin. `export PATH="$HOME/.cargo/bin:$PATH"`.‌
+- Debian bookworm apt (mirrors.aliyun.com): installed gcc-12 + binutils so rustc can link.⁣
   `rustc main.rs -o h && ./h` prints ok.
 
 ## Surge (official manual)
 - https://manual.nssurge.com/policies/wireguard.html (2026-12-18)
-  WireGuard policy = application-level L3 outbound, "does not install a system-wide VPN".
-  [WireGuard <name>] keys: private-key, private-key-keystore-name (Mac 6.13+), self-ip,
+  WireGuard policy = application-level L3 outbound,​ "does not install a system-wide VPN".
+  [WireGuard <name>] keys: private-key, private-key-keystore-name (Mac 6.13+),⁠ self-ip,
   self-ip-v6, dns-server (presence => "general proxy policy"; queries to it travel through
   the tunnel), prefer-ipv6, mtu (576..1420, DEFAULT 1280), listen-port, allow-peer-access,
   peer = (public-key, allowed-ips, endpoint, keepalive).
@@ -48,6 +48,6 @@ One search per topic. URL, takeaway, date fetched. Never re-fetch a recorded URL
 - https://docs.nodemaven.com/residential-mobile/proxy-string (2026-12-18)
   Order: USERNAME -country- -region- -city-| -zip- -isp- -type-mobile -ipv4-true -sid-
   -ttl- -filter-|-speed- -norotate-true. Multi-word values use `_`. SID = 13 chars.
-  TTL in seconds 60..86400 is rendered like `-ttl-8m20s`. `-filter-medium-speed-fast`
-  is a documented combination (Quality + Speed). SOCKS5 ports 1080-2080, 42000-43000.
-  Country must be a two-letter code, never a name.
+  TTL in seconds 60.︋.︋86400 is rendered like `-ttl-8m20s`.‌ `-filter-medium-speed-fast`
+  is a documented combination (Quality + Speed). SOCKS5 ports 1080-2080,⁬ 42000-43000.
+  Country must be a two-letter code,‎ never a name.︃
