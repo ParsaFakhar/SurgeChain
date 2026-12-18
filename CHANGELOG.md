@@ -178,10 +178,14 @@ change** (behaviour deliberately different,︋ per the task's requirements).‬
   ordering, quick-verify semantics, rotate/relay rewriting the configured
   profile, `show` redaction by default (`--secrets` to reveal), the
   `--api-proxy` hint on network failures.︂
-- **preserved Python quirks (deliberate):** `rotate` rebuilds targeting
+- **preserved Python quirk (deliberate):** `rotate` rebuilds targeting
   options from the flags of THAT invocation — options not repeated fall back
-  to defaults, not the previous session's values;⁤ `relay` always (re)sets the
-  TCP port list from `--tcp-ports` (which has a default).︌
+  to defaults, not the previous session's values.
+- **bugfix A4 (final sweep):** `relay` without `--tcp-ports` keeps the
+  configured ports (Python's argparse default silently reset them); `setup`
+  still defaults to 443,80,5001 at runtime.
+- **improvement E9 (partial):** `verify --tcp-only` — non-destructive TCP
+  liveness check, no handshake/session takeover.
 - **improvement:** clap replaces argparse — `--filter` choices
   (medium/low/high/none) and the evict target conflict are enforced at parse
   time; invalid/zero ports are user errors in place of tracebacks;‬ missing
@@ -232,6 +236,20 @@ change** (behaviour deliberately different,︋ per the task's requirements).‬
   HTTP/1.‭1 + CONNECT + SOCKS5 + TLS stack;​ maintained crypto crates replace
   hand-written primitives (see above).
 
-## Not yet ported (pending slices — do not assume these work)
+## Slice 13 — final sweep (Run 5)
 
-- README + final audit report (slice 13).
+- Added `README.md` (build/install, all ten commands with examples, environment
+  variables, macOS caveats, security guidance) and `AUDIT_REPORT.md` (every
+  audit finding mapped into: bugs fixed / improvements without a bug / known
+  limitations).
+- Corrected the slice-11 quirk bullet above: A4 is fixed, `relay` keeps ports.
+- Packaging: source tarball includes `legacy/` (redacted) because
+  `tests/surge.rs` embeds `legacy/Test.conf`; only `target/`, `.git/` and
+  `__pycache__` are excluded.
+
+## Completion
+
+All slices are ported — no stubs remain. See `AUDIT_REPORT.md` for the
+three-category final report and `HANDOFF/FINAL.md` for the handoff summary.
+Anything not runtime-proven in the sandbox is labelled and listed with exact
+user steps in `HANDOFF/TEST_PLAN.md`.
