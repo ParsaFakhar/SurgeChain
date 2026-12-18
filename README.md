@@ -1,21 +1,24 @@
-# SurgeChain (Rust)
+# SurgeChain
 
-A reliable Rust replacement for `surgechain.py`: a WireGuard-over-TCP transport
-chain for **Surge on macOS**, with a NodeMaven residential exit.
+A WireGuard-over-TCP transport chain for **Surge on macOS**, with a NodeMaven
+residential exit. Use Mullvad WireGuard on networks that block UDP, and chain a
+residential SOCKS5 proxy through the tunnel — without touching the rest of your
+Surge configuration.
 
-How the chain works:
+## How it works
 
 1. Surge's WireGuard policy sends encrypted WG datagrams to a **local
    UDP-over-TCP shim** (`surgechain bridge`, run as a LaunchAgent).
 2. The shim frames each datagram (2-byte big-endian length) and carries it over
    plain TCP to a Mullvad relay's `tcp2udp` listener (ports 443 / 80 / 5001) —
-   this is Mullvad's documented obfuscation for restrictive networks.
+   Mullvad's documented obfuscation for restrictive networks.
 3. A NodeMaven SOCKS5 policy rides the tunnel (`underlying-proxy`), so traffic
    exits through a residential IP in the country you target.
 
-The Rust port merges into your existing Surge profile (it never overwrites
-unrelated settings), never deletes a Mullvad device without an explicit target
-plus `--yes`, and stores state atomically with `0600` permissions.
+Profile updates are **merges** inside `# surgechain:managed` markers (unrelated
+settings survive byte-for-byte), state is written atomically with `0600`
+permissions, and no Mullvad device is ever deleted without an explicit target
+plus `--yes`.
 
 ## Requirements
 
@@ -66,7 +69,7 @@ surgechain setup --reuse-device my-laptop          # rotate key on an existing d
 surgechain setup --evict <device-id> --yes         # explicit slot eviction (never automatic)
 surgechain rotate                                   # fresh residential IP, same targeting
 surgechain rotate --zip 10001 --ttl 600 --filter high
-surgechain relay --mullvad-location no-osl          # keeps configured TCP ports (bugfix A4)
+surgechain relay --mullvad-location no-osl          # keeps configured TCP ports
 surgechain relay --mullvad-location "Norway/Oslo" --tcp-ports 443,80
 surgechain verify                # full probe (takes over the live WG session briefly)
 surgechain verify --tcp-only     # non-destructive: TCP connect to the relay ports only
@@ -99,37 +102,41 @@ Useful flags: `--state-dir` (default `~/.surgechain`), `--api-proxy` (route
 
 ## macOS notes
 
-- The LaunchAgent plist runs the **Rust binary itself** (`bridge`), with
+- The LaunchAgent plist runs the **binary itself** (`bridge`), with
   `ProcessType=Background` and `ThrottleInterval=10`. `stop`/`uninstall` use
   `launchctl bootout` so `KeepAlive` cannot resurrect the shim.
-- launchd runtime behaviour and Surge's acceptance of the merged profile are
-  unit-tested but not runtime-proven on a Mac from this repo — see
-  `HANDOFF/TEST_PLAN.md` steps B1/B2 for the exact checks to run.
+- After installing, validate on your Mac: `surgechain service status`, load the
+  merged profile in Surge once, then `surgechain verify`.
 - `block-quic=adaptive` needs Surge Mac ≥ 6.11; on older versions change it to
   `on`/`off` in the managed proxy line.
-- Profile updates are merges inside `# surgechain:managed` markers: unrelated
-  lines stay byte-for-byte, writes are atomic (`0600`), a stamped backup is
-  kept, and re-running is idempotent.
+- Profile writes are atomic (`0600`), a stamped backup is kept, re-running is
+  idempotent, and `remove_managed`-style cleanup only touches managed blocks.
 
 ## Security
 
-- **Rotate the credentials that were committed in the Python repo's history**
-  (NodeMaven password; delete/re-register the Mullvad device). Redaction in the
-  working tree does not un-leak git history.
+- **Earlier commits of this repository contained a NodeMaven password and a
+  WireGuard private key.** Rotate the NodeMaven password and delete/re-register
+  the Mullvad device — removing files does not erase git history.
 - Prefer `NODEMAVEN_PASS` (env) or the interactive prompt over `--nm-pass`,
   which is visible in `ps` and shell history.
 - State lives in `~/.surgechain` (dir `0700`, files `0600`, atomic writes);
   `show` redacts secrets unless `--secrets` is given. SOCKS5 auth to NodeMaven
   is cleartext by protocol design (see limitations).
 
-## Tests & limitations
+## Tests
 
 `cargo test` runs 185 tests: crypto known-answer tests, full Noise IKpsk2
 handshake vectors, replay-window tests, TCP framing + shim loopback
 integration, SOCKS5 and Mullvad fake-server tests, Surge merge/permission
 tests, state round-trip tests, CLI parse tests.
 
-Known limitations (cleartext SOCKS5 auth, IPv4-only dial, no `--json`, log
-rotation, untested live-service paths, …) are catalogued honestly in
-**`AUDIT_REPORT.md`**; user-side validation steps are in
-`HANDOFF/TEST_PLAN.md`.
+## Known limitations
+
+- SOCKS5 username/password auth to NodeMaven is cleartext on the wire
+  (RFC 1929 over plain TCP — a property of the service, not of this tool).
+- IPv4-only relay dial; no `--json` output yet; `bridge.log` is not rotated.
+- One TCP connection carries all WG datagrams, so TCP head-of-line blocking
+  applies on lossy links (inherent to UDP-over-TCP obfuscation).
+- Live-service paths (real Mullvad handshake, NodeMaven UDP ASSOCIATE, launchd
+  runtime behaviour) are unit-tested but should be validated on your Mac with
+  your accounts via `surgechain verify` and `surgechain service status`.
