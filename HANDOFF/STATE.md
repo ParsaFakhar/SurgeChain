@@ -80,12 +80,16 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     chat reply. PROJECT COMPLETE. (Reopened by run 20: new field failure.)
 30. DONE (run 20) — session-start audit above; baseline 247/0 + clippy/fmt
     green; unchecked range was the user's LAST_RUN only.
-31. IN PROGRESS (files: HANDOFF/SOURCES.md, HANDOFF/STATE.md) — research (once, into SOURCES.md): api.mullvad.net A/AAAA records
-    (sandbox + DoH views); Mullvad API censorship reports (Iran/Russia/
-    China); macOS os error 60 = ETIMEDOUT, ~75 s default TCP connect
-    timeout; reqwest connect_timeout + hyper-util address iteration +
-    is_timeout semantics; Cloudflare/Google DoH JSON format. Label every
-    finding confirmed/probable/unverified.
+31. DONE (run 20; all five topics researched once, recorded + labelled in
+    SOURCES.md): api.mullvad.net = ONE A 45.83.223.193 TTL 60, NO AAAA
+    (3 views agree) → broken-IPv6 OUT for this host; API honors Range
+    (bytes=0-0 → 206, 1 byte) → cheap probe; Mullvad official help:
+    restrictive countries block by IP-list + DPI, the API itself may be
+    blocked; macOS blackholed SYN → ~75 s → os error 60 (ETIMEDOUT);
+    reqwest is_timeout() TRUE for OS connect timeouts (current retry arm
+    skips them), connect_timeout exists and hyper-util divides it by the
+    address count; DoH JSON format confirmed live. Which mechanism hits
+    the user's Mac stays UNVERIFIED until the deep probe (33) runs there.
 32. TODO — client fixes (src/net/mod.rs, src/mullvad/mod.rs): explicit
     connect_timeout (10 s) so a blackholed IP fails fast and the next
     address is tried; retry a GET's SEND-phase timeout once (writes never
@@ -112,10 +116,10 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 31: research the five topics above (each once), record in
-HANDOFF/SOURCES.md with confirmed/probable/unverified labels, update STATE
-notes, commit+push. Then 32 (client fixes + tests), 33 (deep probe +
-tests), 34 (verify the install race first), 35 (docs + reply).
+Slice 32 (client fixes + tests): net::build connect_timeout(10 s);
+send_text retries a GET's SEND-phase timeout once (writes never);
+header-only/Range API probe method for doctor routes. Then 33 (deep
+probe + tests), 34 (verify the install race first), 35 (docs + reply).
 
 ## How to check (fresh sandbox)
 
