@@ -44,7 +44,7 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 ## Slices
 
 1–25. DONE per runs 1–15 (audited above; do not redo).
-26. TODO — hostile-network API robustness: 90 s per-request timeout for the
+26. IN PROGRESS — hostile-network API robustness: 90 s per-request timeout for the
     relay-list GET (reqwest RequestBuilder::timeout override); one retry on
     body-read timeout for GET only (never POST/PUT/DELETE — a retried device
     create could double-register); cache the raw relay JSON to
@@ -73,8 +73,8 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 26: mark IN PROGRESS, commit+push, then implement the API robustness
-changes (mullvad send_text refactor + relays_raw + cache + fallbacks).
+Implementing slice 26 (marked IN PROGRESS; files listed there): mullvad
+send_text refactor + relays_raw + cache helpers + setup/relay fallbacks.
 
 ## How to check (fresh sandbox)
 
