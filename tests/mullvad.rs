@@ -52,7 +52,12 @@ fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 fn serve(script: Vec<(u16, String)>) -> FakeApi {
-    serve_script(script.into_iter().map(|(s, b)| (s, b, Stall::None)).collect())
+    serve_script(
+        script
+            .into_iter()
+            .map(|(s, b)| (s, b, Stall::None))
+            .collect(),
+    )
 }
 
 /// Like [`serve`], but a [`Stall`] step misbehaves: `Body` promises the full
