@@ -1,7 +1,7 @@
 # TEST_PLAN — what the Linux sandbox cannot run
 
-Run 15 Linux results (all green, crate 2.3.0, rustc 1.101.0):
-`cargo build --release` OK; `cargo test --release` **235 passed / 0 failed**;
+Run 19 Linux results (all green, crate 2.3.0, rustc 1.101.0):
+`cargo build --release` OK; `cargo test --release` **247 passed / 0 failed**;
 `cargo clippy --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 The shim overflow test passes on a kernel with `tcp_wmem` max 4 MB (24 MB flood).
 
@@ -74,7 +74,7 @@ surgechain install                    # second run: "already installed", no new 
 ## D. Test suite on macOS
 
 ```bash
-cargo test --release                  # expect 235 passed / 0 failed
+cargo test --release                  # expect 247 passed / 0 failed
 cargo test --release --test shim      # includes the 24 MB overflow flood
 ```
 tests/setup_failure.rs is macOS-safe: it never bootstraps a real LaunchAgent
@@ -92,9 +92,101 @@ https://ipinfo.io in Chrome → expect a UK/BT residential IP (the PROCESS-NAME
 rule), not the Mullvad exit. `tail -40 ~/.surgechain/bridge.log` shows dials
 and reconnects.
 
+## F. macOS DNS diagnostics (LAST_RUN's `am.i.mullvad.net` hypothesis)
+
+The user suspects the macOS resolver. That is UNVERIFIED: the confirmed
+NodeMaven API failure was a body-read timeout on the 753 KB relay list
+(fixed run 16, RUNBOOK §10a), and the NodeMaven route resolves remotely
+(`socks5h`), so macOS DNS cannot affect it. The DIRECT route and the `curl`
+hints DO use the macOS resolver — that is where a DNS problem would show.
+Run when `curl -sS -m 8 https://am.i.mullvad.net/json` fails:
+
+```bash
+scutil --dns                                   # which resolvers macOS asks, in order
+dscacheutil -q host -a name api.mullvad.net    # does the name resolve at all?
+dscacheutil -q host -a name am.i.mullvad.net
+curl -sS -m 8 https://am.i.mullvad.net/json    # through whatever route is up
+```
+
+Interpretation:
+- `scutil --dns` shows `10.64.0.1` as the only resolver while the Mullvad app
+  is NOT "Connected" → the kill switch points DNS into a dead tunnel
+  (RUNBOOK §11c/§11g). Connect the app first, or quit it entirely.
+- `dscacheutil` returns no `ip_address:` line → system-resolver failure
+  (the hypothesis holds for this name). It returns an IP but `curl` still
+  times out → NOT DNS: blocking/routing instead.
+- Stale cache suspected: `sudo dscacheutil -flushcache; sudo killall -HUP
+  mDNSResponder`, then re-query.
+- If tunnel DNS alone cannot bootstrap on the network, opt in:
+  `surgechain setup --dns-fallback` (step G; trade-off in RUNBOOK §11g).
+
+## G. `--dns-fallback` render + persistence (slice 28)
+
+```bash
+surgechain setup --dry-run --dns-fallback \
+  --conf ~/Library/Application\ Support/Surge/Profiles/Test.conf
+# expect: [General] dns-server = 10.64.0.1, system
+#         [WireGuard mullvad] dns-server = 10.64.0.1   (tunnel-only, unchanged)
+surgechain setup --dry-run --conf <same profile>
+# expect: plain dns-server = 10.64.0.1 (default OFF), no state.json written
+
+surgechain config init --dns-fallback      # remember it (0600 config.json)
+surgechain config show                     # expect dns_fallback listed
+surgechain setup --dry-run --conf <same profile>
+# expect: bare setup STILL renders ", system" (apply_config OR-merge)
+surgechain config init --no-dns-fallback   # forget it
+surgechain setup --dry-run --conf <same profile>
+# expect: back to plain 10.64.0.1
+```
+
+After a REAL `setup --dns-fallback` (registers a device), `surgechain rotate`
+and `surgechain relay ...` must keep `, system` in `[General]` (it is
+persisted in state.json) while `[WireGuard mullvad]` stays tunnel-only:
+`surgechain show --conf-only | grep dns-server`.
+Live in Surge: with the profile active, DNS must still resolve through the
+tunnel; the `system` servers are queried concurrently (first valid answer
+wins — on a poisoned network a fake NXDOMAIN can win, hence opt-in).
+
+## H. Real Mullvad GUI-vs-daemon + relay-cache fallback (slices 26–27)
+
+GUI detection against the real app (the Linux regression test uses fakes):
+
+```bash
+# with the Mullvad GUI open:
+pgrep -x "Mullvad VPN"                     # expect a pid
+surgechain doctor --network                # hints may reference the running app
+# now QUIT from the menubar (not merely disconnect):
+pgrep -x "Mullvad VPN"                     # expect: empty
+pgrep -x mullvad-daemon                    # expect: still a pid (root daemon
+                                           # survives by design, issue #4215)
+surgechain doctor --network                # must NOT say "the Mullvad app is
+                                           # running"; daemon-only hint instead
+```
+
+Relay cache (needs one earlier successful fetch, e.g. any working `setup`):
+
+```bash
+ls -l ~/.surgechain/relays.json            # exists, 0644, verbatim API JSON
+surgechain setup --api-proxy http://127.0.0.1:9
+# every API route dies in ms; expect a WARNING that the cached relay list is
+# used (with its age) and setup proceeding to registration. If registration
+# also fails, the original error still exits 1 and the service self-heal (A)
+# still runs — the cache never hides a failure.
+surgechain relay --mullvad-location 'Norway/Oslo' --api-proxy http://127.0.0.1:9
+# expect: the same cache fallback in relay (new relay picked from the cache)
+surgechain setup --relay-cache ~/.surgechain/relays.json --dry-run ...
+# --relay-cache also works OUTSIDE --dry-run (setup only; relay uses the
+# automatic <state-dir>/relays.json fallback)
+```
+
 ## Still unverified after this plan
 
 - Real hostile-network behavior (ISP/DPI filtering) — only the user's network
   can prove it; the dead-proxy simulation covers the code path, not the filter.
 - Throughput/latency under load (TCP head-of-line blocking is inherent to the
   design, RUNBOOK §10).
+- macOS resolver behavior for `am.i.mullvad.net` (F) — the LAST_RUN hypothesis
+  is unverified until these commands run on the Mac.
+- Surge's concurrent-DNS semantics with `, system` live (G), the real
+  Mullvad GUI/daemon discrimination (H), and the cache fallback on real
+  launchd (H) — Linux tests cover the code paths with fakes only.
