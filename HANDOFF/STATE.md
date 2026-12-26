@@ -80,7 +80,7 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     chat reply. PROJECT COMPLETE. (Reopened by run 20: new field failure.)
 30. DONE (run 20) — session-start audit above; baseline 247/0 + clippy/fmt
     green; unchecked range was the user's LAST_RUN only.
-31. TODO — research (once, into SOURCES.md): api.mullvad.net A/AAAA records
+31. IN PROGRESS (files: HANDOFF/SOURCES.md, HANDOFF/STATE.md) — research (once, into SOURCES.md): api.mullvad.net A/AAAA records
     (sandbox + DoH views); Mullvad API censorship reports (Iran/Russia/
     China); macOS os error 60 = ETIMEDOUT, ~75 s default TCP connect
     timeout; reqwest connect_timeout + hyper-util address iteration +
