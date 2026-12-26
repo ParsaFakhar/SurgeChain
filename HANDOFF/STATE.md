@@ -45,13 +45,13 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     retried); verbatim relay cache <state-dir>/relays.json on every
     successful fetch; cache fallback (warn + age) in setup AND relay;
     --relay-cache usable outside --dry-run.
-27. IN PROGRESS — GUI detection fix: `pgrep -x "Mullvad VPN"` (exact process
-    name, same discriminator Mullvad's installer uses); daemon no longer
-    matches; hint text honest when only the daemon runs (daemon detected
-    separately). Linux-only regression test spawning a fake daemon inside a
-    "Mullvad VPN.app" path + a fake GUI. Files: src/commands/mod.rs
-    (mullvad_app_running, api_path_hint, api_paths doctor line, tests module).
-28. TODO — opt-in `--dns-fallback` (setup): [General] dns-server becomes
+27. DONE (run 17; 243 tests green, clippy/fmt clean) — GUI detection fix:
+    `pgrep -x "Mullvad VPN"` (exact name, Mullvad installer's discriminator);
+    daemon detected separately (`pgrep -x mullvad-daemon`); api_path_hint and
+    doctor --network honest when only the daemon runs; Linux regression test
+    (fake daemon in a "Mullvad VPN.app" path + fake GUI) passes. Real-Mullvad
+    behavior still macOS-only (TEST_PLAN).
+28. IN PROGRESS — opt-in `--dns-fallback` (setup): [General] dns-server becomes
     "10.64.0.1, system" (Surge supports `system`; queries ALL servers
     concurrently, first valid answer wins — so opt-in, not default: ISP sees
     the proxy hostname and a poisoned NXDOMAIN could win). Persisted in
@@ -68,8 +68,9 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Implement slice 27 (marked IN PROGRESS; files listed there): pgrep -x GUI
-detection + separate daemon detection + honest hints + Linux regression test.
+Implement slice 28 (marked IN PROGRESS; files listed there): --dns-fallback
+flag → State (serde default false) → ProfileParams → [General] dns-server
+", system" (WireGuard section unchanged) + tests.
 
 ## How to check (fresh sandbox)
 
@@ -79,8 +80,8 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
-Run 17: all green after the slice-26 fmt fix (242 tests). The only failure
-found at session start was `cargo fmt --check` (3 long lines, new code).
+Run 17: all green after slices 26+27 (243 tests). The only failure found at
+session start was `cargo fmt --check` (3 long lines, new code).
 macOS-only behavior (launchd, pgrep against real Mullvad, Surge, live
 filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
