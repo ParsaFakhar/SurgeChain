@@ -117,15 +117,16 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     harness + range capture, GET send-timeout retried / POST not, probe_api
     Range/206/200/403/transport-no-retry. Files: src/net/mod.rs,
     src/mullvad/mod.rs, src/commands/mod.rs, tests/mullvad.rs.
-33. TODO — doctor --network deep probe (src/net/health.rs,
-    src/commands/mod.rs): label every system-resolved api IP v4/v6 and TCP
-    probe EACH (5 s); trusted DoH view (via NodeMaven when creds exist,
-    else direct) and compare -> DNS-poisoning verdict; forced-IP HTTP
-    probes via reqwest .resolve (system IP vs trusted IP, IPv4-only) ->
-    separates poisoning / IP-block / SNI-filter / broken-IPv6; phase
-    classification in errors (dns/connect/tls/headers/body); actionable
-    verdict text. Unit tests for verdict logic + DoH parsing; integration
-    with local stall servers where possible.
+33. IN PROGRESS (run 21; files: src/net/health.rs, src/net/mod.rs,
+    src/commands/mod.rs, tests/deep_probe.rs) — doctor --network deep probe:
+    label every system-resolved api IP v4/v6 and TCP probe EACH (5 s); trusted
+    DoH view (via NodeMaven when creds exist, else direct) and compare ->
+    DNS-poisoning verdict; forced-IP HTTP probes via reqwest .resolve (system
+    IP vs trusted IP, IPv4-only) -> separates poisoning / IP-block / SNI-filter
+    / broken-IPv6; phase classification in errors (dns/connect/tls/headers/
+    body); actionable verdict text. Unit tests for verdict logic + DoH
+    parsing; integration with local stall servers where possible. Reuses
+    SOURCES.md DoH JSON shape + reqwest semantics (no re-research).
 34. TODO (verify first) — install's post-restart "bridge did not stay up"
     then immediate second restart (transcript): if the code checks the UDP
     bind without waiting, add a bounded wait-for-listen (~5 s) before
