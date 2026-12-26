@@ -834,15 +834,28 @@ fn api_paths(dir: &std::path::Path, api_proxy: Option<&str>, account: Option<&st
     let mut working: Vec<String> = Vec::new();
     for (label, proxy) in &routes {
         let started = std::time::Instant::now();
+        // Cheap header-only probe (Range: bytes=0-0), not the 753 KB relay
+        // download: each route times out in seconds, not the 90 s body read.
         let res = Mullvad::new(account, proxy.as_deref(), Duration::from_secs(12))
-            .and_then(|mv| mv.relays());
+            .and_then(|mv| mv.probe_api());
         let ms = started.elapsed().as_millis();
         match res {
-            Ok(d) => {
-                let n = d.wireguard.relays.iter().filter(|r| r.active).count();
-                log::ok(format!("  {label:26} ok   {ms:6} ms, {n} active relays"));
+            Ok(p) if (200..300).contains(&p.status) => {
+                let range = if p.range_honored {
+                    "Range honored"
+                } else {
+                    "Range ignored"
+                };
+                log::ok(format!(
+                    "  {label:26} ok   {ms:6} ms, HTTP {} ({range}, {} B)",
+                    p.status, p.body_bytes
+                ));
                 working.push(label.clone());
             }
+            Ok(p) => log::warn(format!(
+                "  {label:26} fail {ms:6} ms, HTTP {} (reachable, but not a relay list — block page?)",
+                p.status
+            )),
             Err(e) => log::warn(format!("  {label:26} fail {ms:6} ms, {e}")),
         }
     }
