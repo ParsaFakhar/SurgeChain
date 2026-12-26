@@ -5,6 +5,50 @@ refer to `HANDOFF/AUDIT.md`.︌︌ Items are labelled **bugfix** (demonstrable d
 in the Python code),︌︌ **improvement** (no demonstrable bug),‬‬ or **semantic
 change** (behaviour deliberately different,︋︋ per the task's requirements).‬‬
 
+## Run 16–18 — hostile-network API robustness, honest GUI detection, opt-in DNS fallback (`2.3.0`)
+
+Three field problems from the 2026-12-25 transcript (HANDOFF/LAST_RUN.md):
+the relay-list download timed out through NodeMaven, the "the Mullvad app is
+running" hint appeared with the GUI quit, and `am.i.mullvad.net` would not
+answer (suspected macOS DNS). Crate version unchanged (`2.3.0`); these are
+behavior/robustness fixes, not a release bump.
+
+- **bugfix (slice 26):** the relay list is 753 KB / 563 relays (measured,
+  SOURCES.md); over a residential SOCKS proxy it can exceed reqwest's 30 s
+  TOTAL timeout → the field "error decoding response body: operation timed
+  out". `mullvad::send_text` now gives the relay-list GET a 90 s timeout and
+  retries a GET once on a body-read timeout (writes/POSTs are never retried).
+  Every successful fetch is cached verbatim at `<state-dir>/relays.json`
+  (atomic, 0644 inside the 0700 dir); when every API route fails, `setup` AND
+  `relay` fall back to the cache (warn + age). `--relay-cache` now works
+  outside `--dry-run` too. `load_cache` rejects a relay-less cache.
+- **bugfix (slice 27):** `pgrep -f "Mullvad VPN.app"` matched the root
+  `mullvad-daemon`, whose argv contains that path and which survives quitting
+  the GUI (Mullvad postinstall + issue #4215, SOURCES.md) → the wrong "app is
+  running" hint. Now `pgrep -x "Mullvad VPN"` (the installer's own
+  discriminator) detects the GUI; the daemon is detected separately
+  (`pgrep -x mullvad-daemon`); `api_path_hint` and `doctor --network` are
+  honest when only the daemon runs. Linux regression test: a fake daemon in a
+  "Mullvad VPN.app" path is NOT the app; a fake GUI is.
+- **feature (slice 28):** opt-in `setup --dns-fallback` appends `, system` to
+  `[General] dns-server` (`10.64.0.1, system`). Surge queries ALL servers
+  concurrently and the first valid answer wins (SOURCES.md), so this leaks
+  queries to the ISP and a poisoned NXDOMAIN could win — hence opt-in, for
+  networks where tunnel DNS alone cannot bootstrap. The `[WireGuard mullvad]`
+  section stays tunnel-only. Persisted in `state.json` (serde default false)
+  so `rotate`/`relay` keep it, AND in the saved config (`config init
+  --dns-fallback` / `--no-dns-fallback`, `apply_config` OR-merge) so a bare
+  `setup` keeps it too. Default off everywhere.
+- **tests:** suite 235 → 247 (slice 26 +7, slice 27 +1, slice 28 +4: surge
+  render/merge, state round-trip, config round-trip, bare-setup integration).
+  clippy `-D warnings` and rustfmt clean; release build OK on Linux 1.101.0.
+- **docs:** RUNBOOK (DNS bootstrap order, hostile-network playbook,
+  LWO/Shadowsocks note, `install` not `cp`, macOS resolver note, when to use
+  `--dns-fallback`); HANDOFF/TEST_PLAN.md macOS steps F–H (incl. DNS
+  diagnostics `scutil --dns`, `dscacheutil`); SOURCES.md rows.
+- Per LAST_RUN.md: NO binary deliverable — the user builds on macOS; the exact
+  pull/build/install/run commands are in the chat reply.
+
 ## Run 15 — a failed `setup` and `relay` heal the service too (`2.3.0`)
 
 The field transcript (2026-12-24) showed the user running `service install` by
