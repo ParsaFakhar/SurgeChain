@@ -181,11 +181,15 @@ pub fn save_cache(dir: &Path, raw: &str) -> Result<()> {
 }
 
 /// Parsed cache plus a human-readable age, when a usable one exists. A
-/// missing or corrupt cache is `None` — it must never break a command.
+/// missing, corrupt or relay-less cache is `None` — it must never break a
+/// command.
 pub fn load_cache(dir: &Path) -> Option<(RelayList, String)> {
     let path = cache_path(dir);
     let raw = fs::read_text(&path, 8 * 1024 * 1024).ok()?;
     let list = parse_relay_list(&raw).ok()?;
+    if list.wireguard.relays.is_empty() {
+        return None;
+    }
     let age = std::fs::metadata(&path)
         .ok()
         .and_then(|m| m.modified().ok())
@@ -461,5 +465,63 @@ mod tests {
         assert_eq!(weighted_index(&[1, 3], &mut FixedRng(3)), 1);
         assert_eq!(weighted_index(&[1, 3], &mut FixedRng(4)), 0); // 4 % 4 = 0
         assert_eq!(weighted_index(&[7], &mut FixedRng(u64::MAX)), 0);
+    }
+
+    const CACHE_JSON: &str = r#"{"wireguard":{"relays":[{"hostname":"no-osl-wg-001",
+        "location":"no-osl","active":true,"ipv4_addr_in":"192.0.2.10","public_key":"k"}]},
+        "locations":{"no-osl":{"country":"Norway","city":"Oslo"}},"future_field":1}"#;
+
+    #[test]
+    fn cache_roundtrip_is_verbatim_and_private() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state");
+        save_cache(&dir, CACHE_JSON).unwrap();
+        // Verbatim: unknown fields survive for a later parser version.
+        assert_eq!(std::fs::read_to_string(cache_path(&dir)).unwrap(), CACHE_JSON);
+        let (list, age) = load_cache(&dir).unwrap();
+        assert_eq!(list.wireguard.relays.len(), 1);
+        assert_eq!(list.wireguard.relays[0].hostname, "no-osl-wg-001");
+        assert_eq!(age, "just now");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&cache_path(&dir)), 0o644, "public data");
+            assert_eq!(mode(&dir), 0o700, "state dir stays private");
+        }
+    }
+
+    #[test]
+    fn missing_or_corrupt_cache_is_none_not_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(load_cache(tmp.path()).is_none());
+        save_cache(tmp.path(), "{ not json").unwrap();
+        assert!(load_cache(tmp.path()).is_none());
+        // A valid JSON body with the wrong shape must also be rejected.
+        save_cache(tmp.path(), r#"{"wireguard":{}}"#).unwrap();
+        assert!(load_cache(tmp.path()).is_none());
+    }
+
+    #[test]
+    fn explicit_cache_file_errors_name_the_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("relays.json");
+        std::fs::write(&p, "{ nope").unwrap();
+        let e = load_cache_file(&p).unwrap_err();
+        assert!(e.is_user_error());
+        assert!(e.to_string().contains("relay cache"), "{e}");
+        assert!(e.to_string().contains("relays.json"), "{e}");
+        let e = load_cache_file(&tmp.path().join("missing.json")).unwrap_err();
+        assert!(e.to_string().contains("missing.json"), "{e}");
+        std::fs::write(&p, CACHE_JSON).unwrap();
+        assert_eq!(load_cache_file(&p).unwrap().wireguard.relays.len(), 1);
+    }
+
+    #[test]
+    fn age_formatting() {
+        assert_eq!(format_age(Duration::from_secs(10)), "just now");
+        assert_eq!(format_age(Duration::from_secs(300)), "5 min ago");
+        assert_eq!(format_age(Duration::from_secs(7200)), "2 h ago");
+        assert_eq!(format_age(Duration::from_secs(172_800)), "2 d ago");
     }
 }
