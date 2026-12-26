@@ -195,12 +195,8 @@ fn general_block(p: &ProfileParams, include_routes: bool) -> Vec<String> {
         v.push(
             "# --dns-fallback: the system resolvers answer CONCURRENTLY with the tunnel\n".into(),
         );
-        v.push(
-            "# DNS and the first valid answer wins — the ISP sees the queries, and a\n".into(),
-        );
-        v.push(
-            "# poisoned answer could win. Opt-in, for networks where tunnel DNS alone\n".into(),
-        );
+        v.push("# DNS and the first valid answer wins — the ISP sees the queries, and a\n".into());
+        v.push("# poisoned answer could win. Opt-in, for networks where tunnel DNS alone\n".into());
         v.push("# cannot bootstrap.\n".into());
     }
     v.push(format!(
