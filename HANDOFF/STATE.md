@@ -1,40 +1,43 @@
-# STATE — Run 17
+# STATE — Run 18
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
-## Session-start audit (run 17, confirmed from git + checks)
+## Session-start audit (run 18, confirmed from git + checks)
 
-- Run-16 notes were BEHIND the code: history is no longer one squashed
-  commit. `wip:` commits d6efa88..d234c70 implemented slice 26 (code + tests);
-  no `done:`/`untested:` commit exists, so the unchecked range was everything
-  after 2f51e1b (Initial commit): src/mullvad/mod.rs, src/relay.rs,
-  src/commands/mod.rs, tests/mullvad.rs. All read this run; implementation
-  complete (send_text + GET-only body-timeout retry + relays_raw + verbatim
-  cache + api_relays routes/fallback in setup AND relay + --relay-cache
-  outside dry-run). Nothing half-finished.
-- Checks on that unchecked code: build OK; 242 tests passed / 0 failed
-  (235 baseline + 7 new); clippy clean; `cargo fmt --check` FAILED on 3 long
-  lines in the new code — fixed with `cargo fmt` (2a6eaf9), all four checks
-  then green. Slice 26 → DONE.
-- Fresh sandbox: rustup stable 1.101.0 + clippy + rustfmt from the network.
-- LAST_RUN.md was REPLACED by the user (70d60d3, 3fa031c) with two notes:
-  1. The user builds the binary on macOS himself — do NOT build a Linux
-     binary as the deliverable. Slice 29 = docs + exact pull/build/install/
-     run commands in the chat reply, no binary hand-off.
-  2. The earlier am.i.mullvad.net trouble "might be related to DNS resolver
-     on macOS" — UNVERIFIED hypothesis. Facts: the observed NodeMaven API
-     failure was a body-read timeout, not DNS; the NodeMaven route resolves
-     remotely (socks5h) so macOS DNS cannot affect it; the DIRECT route and
-     `curl` hints do use the macOS resolver. → slice 28 (opt-in fallback)
-     and slice 29 (TEST_PLAN macOS DNS diagnostics: `scutil --dns`,
-     `dscacheutil -q host -a name api.mullvad.net`, RUNBOOK note).
-- Run-16 confirmed root causes still stand (SOURCES.md): pgrep -f matches
-  the root Mullvad daemon that survives GUI quit (slice 27); relay list is
-  753 KB / 563 relays (slice 26, now fixed); user's cached no-osl-wg-103
-  (141.98.253.165) still active. LWO/QUIC are app-side features — out of
-  scope, our shim is UDP-over-TCP.
+- Last `done:` was 6811e28 (slice 27). Unchecked range 6811e28..HEAD = the
+  slice-28 wip commits (7283f9f code, 5ba573e tests, 702ab6c + a1b6eed
+  rustfmt) plus the user's LAST_RUN note (4c02ee6). Read every diff:
+  src/cli.rs, src/state.rs, src/surge/mod.rs, src/commands/mod.rs,
+  tests/state.rs, tests/surge.rs. Slice-28 CORE is complete, nothing
+  half-finished: --dns-fallback (SetupArgs) -> State.dns_fallback (serde
+  default false) -> ProfileParams -> [General] dns-server ", system";
+  [WireGuard mullvad] stays tunnel-only; rotate/relay keep it via
+  params_from_state.
+- Checks on that unchecked code (fresh rustup stable 1.101.0 + clippy +
+  rustfmt): build OK; 245 tests passed / 0 failed; clippy -D warnings clean;
+  cargo fmt --check clean. Dry-run smoke: with the flag [General] gets
+  "10.64.0.1, system" and the WG section stays "10.64.0.1"; default off
+  renders no ", system"; --dry-run writes no state.json. Core verified.
+- GAP (previous run flagged it, verified here): dns_fallback is NOT in the
+  saved config (src/config.rs), unlike install_service. A user who saves
+  flags via `config init` and runs bare `setup` cannot enable it
+  persistently. -> finish slice 28 with config parity (mirrors
+  install_service), then `done: slice 28`.
+- LAST_RUN.md demands unchanged: (1) user builds on macOS, NO Linux binary
+  hand-off -> slice 29 (docs + exact commands in the reply); (2) the
+  am.i.mullvad.net trouble "might be macOS DNS" = UNVERIFIED hypothesis.
+  Facts: the observed NodeMaven API failure was a body-read timeout, not
+  DNS; the NodeMaven route resolves remotely (socks5h) so macOS DNS cannot
+  affect it; the DIRECT route and `curl` hints do use the macOS resolver.
+  -> slice 28 (opt-in fallback) + slice 29 (TEST_PLAN macOS DNS diagnostics:
+  scutil --dns, dscacheutil -q host -a name api.mullvad.net; RUNBOOK note).
+- Confirmed root causes still stand (SOURCES.md): pgrep -f matched the root
+  Mullvad daemon that survives GUI quit (fixed slice 27, pgrep -x); relay
+  list 753 KB / 563 relays (fixed slice 26); user's cached no-osl-wg-103
+  (141.98.253.165) still active. LWO/QUIC are app-side — out of scope, our
+  shim is UDP-over-TCP.
 
 ## Slices
 
@@ -51,13 +54,18 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     doctor --network honest when only the daemon runs; Linux regression test
     (fake daemon in a "Mullvad VPN.app" path + fake GUI) passes. Real-Mullvad
     behavior still macOS-only (TEST_PLAN).
-28. IN PROGRESS — opt-in `--dns-fallback` (setup): [General] dns-server becomes
-    "10.64.0.1, system" (Surge supports `system`; queries ALL servers
-    concurrently, first valid answer wins — so opt-in, not default: ISP sees
-    the proxy hostname and a poisoned NXDOMAIN could win). Persisted in
-    state.json (serde default false) so rotate/relay keep it; [WireGuard
-    mullvad] dns-server unchanged. Files: src/cli.rs, src/state.rs,
-    src/surge/mod.rs, src/commands/mod.rs, tests/surge.rs, tests/state.rs.
+28. IN PROGRESS — opt-in `--dns-fallback`. CORE DONE + VERIFIED (run 18: 245
+    tests, clippy/fmt clean, dry-run smoke): [General] dns-server becomes
+    "10.64.0.1, system" (Surge queries ALL servers concurrently, first valid
+    answer wins — opt-in, not default: ISP sees the proxy hostname and a
+    poisoned NXDOMAIN could win). Persisted in state.json (serde default
+    false) so rotate/relay keep it; [WireGuard mullvad] unchanged. Files:
+    src/cli.rs, src/state.rs, src/surge/mod.rs, src/commands/mod.rs,
+    tests/surge.rs, tests/state.rs.
+    REMAINING — config parity (mirrors install_service, but opt-in so default
+    OFF): Config.dns_fallback Option<bool> + ConfigInitArgs --dns-fallback /
+    --no-dns-fallback + apply_config OR-merge + describe + config_init; unit
+    tests. Files: src/config.rs, src/cli.rs, src/commands/mod.rs.
 29. TODO — final write-up: CHANGELOG run-16/17, RUNBOOK (DNS bootstrap order,
     hostile-network playbook, LWO/Shadowsocks note, use `install` not `cp`,
     macOS resolver note per LAST_RUN), TEST_PLAN macOS steps F–H (incl. DNS
@@ -68,9 +76,11 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Implement slice 28 (marked IN PROGRESS; files listed there): --dns-fallback
-flag → State (serde default false) → ProfileParams → [General] dns-server
-", system" (WireGuard section unchanged) + tests.
+Finish slice 28 config parity (core already verified): Config.dns_fallback
+Option<bool> (serde default, skip_serializing_if none) + ConfigInitArgs
+--dns-fallback / --no-dns-fallback + apply_config OR-merge + describe +
+config_init (opt-in: default OFF, unlike install_service). Unit tests in
+config.rs. Then build/test/clippy/fmt + dry-run smoke, then `done: slice 28`.
 
 ## How to check (fresh sandbox)
 
@@ -80,8 +90,9 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
-Run 17: all green after slices 26+27 (243 tests). The only failure found at
-session start was `cargo fmt --check` (3 long lines, new code).
+Run 18: all four checks green on the unchecked slice-28 core (245 tests,
+clippy/fmt clean); no failure found at session start. Dry-run smoke of
+--dns-fallback on/off passed.
 macOS-only behavior (launchd, pgrep against real Mullvad, Surge, live
 filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
