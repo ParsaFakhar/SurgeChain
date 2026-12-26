@@ -1210,6 +1210,7 @@ fn apply_config(a: &mut SetupArgs, c: config::Config) {
     a.wg.tcp_ports = a.wg.tcp_ports.take().or(c.tcp_ports);
     a.conf = a.conf.take().or(c.conf);
     a.install_service = a.install_service || c.install_service.unwrap_or(false);
+    a.dns_fallback = a.dns_fallback || c.dns_fallback.unwrap_or(false);
 }
 
 /// `(label, value)` pairs for the printed summary. The caller passes an
@@ -1232,6 +1233,9 @@ fn describe(c: &config::Config) -> Vec<(&'static str, String)> {
     push("proxy-name", &c.proxy_name);
     if let Some(b) = c.install_service {
         v.push(("install-service", b.to_string()));
+    }
+    if let Some(b) = c.dns_fallback {
+        v.push(("dns-fallback", b.to_string()));
     }
     v
 }
@@ -1500,6 +1504,14 @@ fn config_init(dir: &std::path::Path, a: ConfigInitArgs) -> Result<i32> {
         cfg.install_service = Some(false);
     } else if cfg.install_service.is_none() {
         cfg.install_service = Some(true);
+    }
+
+    // Opt-in (default off, unlike install_service): only an explicit flag
+    // changes it; a previously saved value survives a bare re-init.
+    if a.no_dns_fallback {
+        cfg.dns_fallback = Some(false);
+    } else if a.dns_fallback {
+        cfg.dns_fallback = Some(true);
     }
 
     let path = config::save(dir, &cfg)?;

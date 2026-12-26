@@ -389,6 +389,13 @@ pub struct ConfigInitArgs {
     /// Do not remember `--install-service`
     #[arg(long)]
     pub no_install_service: bool,
+    /// Remember `setup --dns-fallback` ([General] dns-server ", system";
+    /// opt-in: the ISP sees the queries and a poisoned answer could win)
+    #[arg(long)]
+    pub dns_fallback: bool,
+    /// Forget a previously remembered `--dns-fallback`
+    #[arg(long)]
+    pub no_dns_fallback: bool,
     /// Skip the credential test (needs a route to gate.nodemaven.com)
     #[arg(long)]
     pub no_check: bool,

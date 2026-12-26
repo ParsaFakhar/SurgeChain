@@ -59,6 +59,10 @@ pub struct Config {
     /// Install/start the LaunchAgent on every `setup`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub install_service: Option<bool>,
+    /// Remember `setup --dns-fallback` ([General] dns-server ", system").
+    /// Opt-in, so absent/false means off (unlike install_service).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dns_fallback: Option<bool>,
 }
 
 /// `~/.surgechain/config.json` (the state dir is already expanded).
@@ -154,6 +158,7 @@ mod tests {
             tcp_ports: Some("443,80,5001".into()),
             proxy_name: None,
             install_service: Some(true),
+            dns_fallback: None,
         }
     }
 
