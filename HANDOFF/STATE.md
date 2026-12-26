@@ -90,7 +90,7 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     skips them), connect_timeout exists and hyper-util divides it by the
     address count; DoH JSON format confirmed live. Which mechanism hits
     the user's Mac stays UNVERIFIED until the deep probe (33) runs there.
-32. TODO — client fixes (src/net/mod.rs, src/mullvad/mod.rs): explicit
+32. IN PROGRESS (files: src/net/mod.rs, src/mullvad/mod.rs, tests/) — client fixes: explicit
     connect_timeout (10 s) so a blackholed IP fails fast and the next
     address is tried; retry a GET's SEND-phase timeout once (writes never
     retried); header-only API probe method (status + timing, no 753 KB
