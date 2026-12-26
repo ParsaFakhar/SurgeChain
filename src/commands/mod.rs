@@ -1,0 +1,1547 @@
+//! Command implementations. Python's `cmd_*` functions, with the audit fixes
+//! wired in: state is atomic+0600 (A5), profile writes merge inside managed
+//! markers (A1/A2), eviction is explicit+confirmed (A7/A8), and every failure
+//! is a `Result` — only `main` picks an exit code (A13).
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, IsTerminal, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rand_core::OsRng;
+
+use crate::cli::{
+    BridgeArgs, Command, ConfigAction, ConfigArgs, ConfigInitArgs, ConfigShowArgs, DevicesArgs,
+    DoctorArgs, EvictArgs, LocationsArgs, RelayArgs, RotateArgs, SetupArgs, ShowArgs, VerifyArgs,
+};
+use crate::config;
+use crate::crypto::x25519::Keypair;
+use crate::mullvad::{self, Device, Mullvad, RegisterOptions, Relay, RelayList, WireGuardSection};
+use crate::nodemaven::{self, UsernameOptions};
+use crate::relay::pick_relay;
+use crate::state::{self, State};
+use crate::surge::{self, ProfileParams};
+use crate::tun;
+use crate::util::time::now_rfc3339;
+use crate::wg::probe::{self, ProbeConfig};
+use crate::{log, Error, Result, UDP2TCP_PORTS, VERSION, WG_DNS};
+
+/// Dispatch. Returns the process exit code (Python: verify exits 2 on a
+/// failed check, everything else 0; errors map to 1 in `main`).
+pub fn run(cmd: Command) -> Result<i32> {
+    match cmd {
+        Command::Setup(a) => {
+            let dir = state::expand_tilde(&a.common.state_dir);
+            match setup(*a) {
+                Ok(code) => Ok(code),
+                Err(e) => {
+                    // A failed setup must not leave the chain down when a
+                    // previous state.json exists: bring the shim up here
+                    // instead of making the user run `service install` by
+                    // hand (field report 2026-12-24). No-op without state.
+                    if let Err(se) = crate::service::ensure(&dir) {
+                        log::warn(format!("service self-heal after the failed setup: {se}"));
+                    }
+                    setup_network_hint(&dir, &e);
+                    Err(e)
+                }
+            }
+        }
+        Command::Install(a) => crate::install::run(&a),
+        Command::Rotate(a) => rotate(a),
+        Command::Relay(a) => relay(a),
+        Command::Verify(a) => verify_cmd(a),
+        Command::Devices(a) => devices(a),
+        Command::Evict(a) => evict(a),
+        Command::Locations(a) => locations(a),
+        Command::Show(a) => show(a),
+        Command::Service(a) => {
+            crate::service::ctl(a.action.as_str(), &state::expand_tilde(&a.state_dir))?;
+            Ok(0)
+        }
+        Command::Bridge(a) => bridge(a),
+        Command::Doctor(a) => doctor(a),
+        Command::Config(a) => config_cmd(a),
+    }
+}
+
+// ── helpers ─────────────────────────────────────────────────────────────────
+
+/// Interactive fallback, only on a real terminal (Python `ask`: pipes/cron/
+/// LaunchAgents never hang). Secrets use `stty -echo` best-effort; if echo
+/// cannot be disabled we refuse rather than read a password in the clear.
+fn ask(label: &str, secret: bool) -> Option<String> {
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() {
+        return None;
+    }
+    let mut echo_off = false;
+    if secret {
+        let off = std::process::Command::new("stty").arg("-echo").status();
+        if !matches!(off, Ok(s) if s.success()) {
+            log::warn(
+                "cannot disable terminal echo; pass the value via flag or environment instead",
+            );
+            return None;
+        }
+        echo_off = true;
+    }
+    eprint!("{label}: ");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    let read = stdin.lock().read_line(&mut line);
+    if echo_off {
+        let _ = std::process::Command::new("stty").arg("echo").status();
+        eprintln!();
+    }
+    match read {
+        Ok(_) => Some(line.trim().to_string()).filter(|s| !s.is_empty()),
+        Err(_) => None,
+    }
+}
+
+fn parse_ports(spec: &str) -> Result<Vec<u16>> {
+    let mut ports = Vec::new();
+    for tok in spec.split(',') {
+        let t = tok.trim();
+        if t.is_empty() {
+            continue;
+        }
+        let p: u16 = t
+            .parse()
+            .map_err(|_| Error::user(format!("invalid TCP port '{t}'")))?;
+        if p == 0 {
+            return Err(Error::user("TCP port 0 is not valid"));
+        }
+        ports.push(p);
+    }
+    if ports.is_empty() {
+        return Err(Error::user("--tcp-ports needs at least one port"));
+    }
+    Ok(ports)
+}
+
+fn socket_addr(host: &str, port: u16) -> Result<SocketAddr> {
+    (host, port)
+        .to_socket_addrs()
+        .map_err(|e| Error::with_source(format!("resolving {host}:{port}"), e))?
+        .next()
+        .ok_or_else(|| Error::user(format!("no address for {host}:{port}")))
+}
+
+fn params_from_state(s: &State) -> ProfileParams {
+    ProfileParams {
+        relay_hostname: s.relay.hostname.clone(),
+        relay_ipv4: s.relay.ipv4.clone(),
+        relay_tcp_port: s.relay.tcp_port,
+        relay_public_key: s.relay.public_key.clone(),
+        wg_private_key: s.wireguard.private_key.clone(),
+        wg_self_ip: s.wireguard.self_ip.clone(),
+        wg_self_ip_v6: s.wireguard.self_ip_v6.clone(),
+        wg_dns: s.wireguard.dns.clone(),
+        wg_mtu: s.wireguard.mtu,
+        wg_device_id: s.wireguard.device_id.clone().unwrap_or_default(),
+        bridge_listen_host: s.bridge.listen_host.clone(),
+        bridge_listen_port: s.bridge.listen_port,
+        nm_proxy_name: s.nodemaven.proxy_name.clone(),
+        nm_host: s.nodemaven.host.clone(),
+        nm_port: s.nodemaven.port,
+        nm_username: s.nodemaven.username.clone(),
+        nm_password: s.nodemaven.password.clone(),
+        nm_country_label: s.nodemaven.location_label.clone(),
+        process_rule: s.process_rule.clone().unwrap_or_default(),
+    }
+}
+
+/// Merge the managed block into the configured profile, if any (A1: never
+/// replace the file wholesale).
+/// Rewrite the profile in `state.json` (merge + backup). Used by `doctor --fix`
+/// when the profile belongs to a device or relay the state has moved past.
+pub fn rewrite_profile(state_dir: &Path) -> Result<()> {
+    let s = state::load(state_dir)?;
+    rewrite_conf(&s)
+}
+
+fn rewrite_conf(s: &State) -> Result<()> {
+    if let Some(conf) = &s.conf_path {
+        let path = state::expand_tilde(conf);
+        let backup = surge::write_profile(&path, &params_from_state(s))?;
+        match backup {
+            Some(b) => log::info(format!(
+                "rewrote {} (backup: {})",
+                path.display(),
+                b.file_name().unwrap_or_default().to_string_lossy()
+            )),
+            None => log::info(format!("rewrote {}", path.display())),
+        }
+    }
+    Ok(())
+}
+
+/// Python `_verify`: WireGuard probe through the shim + NodeMaven egress
+/// check. `quick` skips the data-plane DNS wait and the proxy check.
+fn verify(s: &State, timeout: f64, no_wg_check: bool, no_proxy_check: bool, quick: bool) -> bool {
+    let mut ok = true;
+    if !no_wg_check {
+        log::info("  [1/3] WireGuard handshake: local shim → relay, over TCP");
+        log::info("  · probing with the profile's own key: if Surge is already running");
+        log::info("    this profile, the probe takes over the session for a moment and");
+        log::info("    Surge re-handshakes right after. --no-wg-check skips the probe.");
+        let listen = match socket_addr(&s.bridge.listen_host, s.bridge.listen_port) {
+            Ok(a) => a,
+            Err(e) => {
+                log::error(e);
+                return false;
+            }
+        };
+        let self_ip = match s.wireguard.self_ip.parse::<Ipv4Addr>() {
+            Ok(ip) => ip,
+            Err(_) => {
+                log::error(format!(
+                    "state self_ip '{}' is not an IPv4 address",
+                    s.wireguard.self_ip
+                ));
+                return false;
+            }
+        };
+        let dns_server = s
+            .wireguard
+            .dns
+            .parse::<Ipv4Addr>()
+            .unwrap_or_else(|_| WG_DNS.parse().expect("WG_DNS is a literal IPv4"));
+        let cfg = ProbeConfig {
+            listen,
+            private_key: s.wireguard.private_key.clone(),
+            peer_public_key: s.relay.public_key.clone(),
+            self_ip,
+            dns_server,
+            dns_name: "mullvad.net".to_string(),
+            timeout: Duration::from_secs_f64(timeout.max(0.1)),
+            want_data: !quick,
+        };
+        let res = probe::probe(&cfg);
+        if res.handshake {
+            let rtt = res.rtt.map(|d| d.as_millis()).unwrap_or(0);
+            log::ok(format!(
+                "WireGuard handshake over TCP {} ({rtt} ms)",
+                s.relay.tcp_port
+            ));
+            if let Some(dns) = res.dns {
+                log::ok(format!("data plane: DNS through the tunnel answered {dns}"));
+            } else if let Some(err) = res.error {
+                log::warn(err);
+                ok = false;
+            }
+        } else {
+            log::error(res.error.unwrap_or_else(|| "handshake failed".into()));
+            log::info("    is the shim running?  surgechain service start");
+            log::info("    try another port:     surgechain relay --tcp-ports 80,443,5001");
+            log::info("    is the Mullvad app connected? QUIT it: two WireGuard clients on one");
+            log::info("    Mac fight over the default route and its kill switch can blackhole");
+            log::info("    the shim's TCP connection to the relay.");
+            ok = false;
+        }
+    }
+    if !quick && !no_proxy_check {
+        log::info("  [3/3] NodeMaven credentials (direct, not through the tunnel)");
+        let nm = &s.nodemaven;
+        let res = nodemaven::check(
+            &nm.username,
+            &nm.password,
+            &nm.host,
+            nm.port,
+            Duration::from_secs(25),
+        );
+        if res.ok {
+            log::ok(format!(
+                "NodeMaven reachable, exit IP {} — {}",
+                res.ip.unwrap_or_default(),
+                res.detail.clone().unwrap_or_default()
+            ));
+            let want = nm.location.country.to_uppercase();
+            if let Some(detail) = &res.detail {
+                if !detail.is_empty() && !detail.starts_with(&want) {
+                    log::info(format!(
+                        "    (asked for {}; verify the geo above)",
+                        nm.location_label
+                    ));
+                }
+            }
+        } else {
+            log::error(format!(
+                "NodeMaven: {} [{:?}]",
+                res.detail.clone().unwrap_or_default(),
+                res.kind
+            ));
+            if let Some(hint) = res.hint() {
+                log::info(format!("    {hint}"));
+            }
+            if res.kind == nodemaven::CheckKind::Auth {
+                log::info(format!("    the username sent was: {}", nm.username));
+                log::info(format!("    the password was {} chars", nm.password.len()));
+            }
+            ok = false;
+        }
+    }
+    ok
+}
+
+/// E9 (partial): non-destructive liveness — a plain TCP connect to each
+/// configured relay port. No handshake, no session takeover, no data sent.
+fn tcp_liveness(s: &State, timeout: f64) -> bool {
+    let ip: IpAddr = match s.relay.ipv4.parse() {
+        Ok(ip) => ip,
+        Err(_) => {
+            log::error(format!(
+                "state relay.ipv4 '{}' does not parse",
+                s.relay.ipv4
+            ));
+            return false;
+        }
+    };
+    let ports = if s.bridge.tcp_ports.is_empty() {
+        vec![s.relay.tcp_port]
+    } else {
+        s.bridge.tcp_ports.clone()
+    };
+    let mut ok = false;
+    for port in ports {
+        let addr = SocketAddr::new(ip, port);
+        let t = Duration::from_secs_f64(timeout.max(0.1));
+        match std::net::TcpStream::connect_timeout(&addr, t) {
+            Ok(_) => {
+                log::ok(format!(
+                    "TCP {port} reachable (liveness only — no handshake, no session takeover)"
+                ));
+                ok = true;
+            }
+            Err(e) => log::warn(format!("TCP {port}: {e}")),
+        }
+    }
+    ok
+}
+
+fn account_or_ask(common: &crate::cli::CommonArgs) -> Result<String> {
+    common
+        .mullvad_account
+        .clone()
+        .or_else(|| ask("Mullvad account number (16 digits)", false))
+        .ok_or_else(|| {
+            Error::user("Mullvad account required: --mullvad-account or MULLVAD_ACCOUNT")
+        })
+}
+
+fn nm_opts(nm: &crate::cli::NmArgs, sid: String) -> UsernameOptions {
+    UsernameOptions {
+        sid: Some(sid),
+        isp: nm.isp.clone(),
+        zip: nm.zip.clone(),
+        filter: nm.filter.clone(),
+        speed_fast: nm.speed_fast,
+        mobile: nm.mobile,
+        ipv4_only: nm.ipv4_only,
+        ttl: nm.ttl,
+        norotate: nm.norotate,
+        rotating: nm.rotating,
+    }
+}
+
+// ── commands ────────────────────────────────────────────────────────────────
+
+fn setup(mut a: SetupArgs) -> Result<i32> {
+    let dir = state::expand_tilde(&a.common.state_dir);
+    // Saved defaults fill whatever the command line left out. The six-flag
+    // line was retyped every run and a typo in it is exactly what the
+    // gateway answered 0x01 to (field report, 2026-12-23).
+    if let Some(c) = config::load(&dir)? {
+        apply_config(&mut a, c);
+    }
+    // Two layers, checked apart. A machine with no DNS used to fail every
+    // command with a different-looking error four steps later (field report,
+    // 2026-12-24 09:12), so that state is named here and nowhere else.
+    if !a.dry_run {
+        let api = crate::net::health::resolve("api.mullvad.net", 443);
+        let nm = crate::net::health::resolve(crate::NODEMAVEN_HOST, crate::NODEMAVEN_SOCKS_PORT);
+        if !api.ok() && !nm.ok() {
+            log::step("network preconditions");
+            log::warn(format!("  DNS {}", api.summary()));
+            log::warn(format!("  DNS {}", nm.summary()));
+            return Err(Error::user(
+                "this Mac resolves neither api.mullvad.net nor the NodeMaven gateway, so \
+                 nothing can work yet. If the Mullvad app is switched on it has not \
+                 finished connecting: its kill switch points the resolver at 10.64.0.1, \
+                 which only answers inside its tunnel. Wait for 'Connected', then check: \
+                 curl -sS -m 10 https://am.i.mullvad.net/json",
+            ));
+        }
+        if !api.ok() {
+            log::warn(format!(
+                "  api.mullvad.net does not resolve here ({}); the NodeMaven route may \
+                 still work",
+                api.error.clone().unwrap_or_default()
+            ));
+        }
+    }
+    let mut account = a.common.mullvad_account.clone();
+    if account.is_none() && !a.dry_run {
+        account = ask("Mullvad account number (16 digits)", false);
+    }
+    let location = a
+        .location
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| ask("Residential location (e.g. Norway or Norway/Oslo)", false))
+        .ok_or_else(|| Error::user("--location is required, e.g. --location 'Norway/Oslo'"))?;
+    // A dry run never talks to the gateway, so it must not demand (or print)
+    // real credentials - and it must not prompt for them either. The password
+    // is a placeholder even when the saved config knows the real one: this
+    // sample ends up in terminals and issue reports.
+    let (nm_user, nm_pass) = if a.dry_run {
+        (
+            a.nm.nm_user
+                .clone()
+                .unwrap_or_else(|| "your_proxy_username".into()),
+            "your_proxy_password".to_string(),
+        )
+    } else {
+        let user =
+            a.nm.nm_user
+                .clone()
+                .or_else(|| ask("NodeMaven username", false));
+        let pass =
+            a.nm.nm_pass
+                .clone()
+                .or_else(|| ask("NodeMaven password", true));
+        match (user, pass) {
+            (Some(u), Some(p)) => (u, p),
+            _ => {
+                return Err(Error::user(
+                    "NodeMaven credentials required: --nm-user and --nm-pass \
+                     (or NODEMAVEN_USER / NODEMAVEN_PASS)",
+                ))
+            }
+        }
+    };
+    let loc = nodemaven::parse_location(&location)?;
+
+    // Credential preflight BEFORE a Mullvad device is registered. A login the
+    // gateway answers 0x01 to used to surface only after the profile had been
+    // written, which reads as "the tunnel is broken" instead of "the username
+    // is wrong" (field report, 2026-12-23).
+    let login = nodemaven::normalize_login(&nm_user);
+    if let Some(note) = &login.note {
+        log::info(format!("  {note}"));
+    }
+    let sid = a.nm.sid.clone().unwrap_or_else(nodemaven::new_sid);
+    let username = nodemaven::build_username(&login.value, &loc, &nm_opts(&a.nm, sid.clone()))?;
+    log::info(format!("  NodeMaven username: {username}"));
+    if !a.nm.no_proxy_check && !a.dry_run {
+        log::step("checking NodeMaven credentials (before the device is registered)");
+        let res = nodemaven::check(
+            &username,
+            &nm_pass,
+            &a.nm.nm_host,
+            a.nm.nm_port,
+            Duration::from_secs(25),
+        );
+        match res.kind {
+            nodemaven::CheckKind::Ok => log::ok(format!(
+                "  auth ok, exit {} - {}",
+                res.ip.clone().unwrap_or_default(),
+                res.detail.clone().unwrap_or_default()
+            )),
+            nodemaven::CheckKind::Auth => {
+                log::error(format!("  {}", res.detail.clone().unwrap_or_default()));
+                if let Some(hint) = res.hint() {
+                    log::info(format!("  {hint}"));
+                }
+                return Err(Error::user(
+                    "NodeMaven credentials were refused; nothing was registered and no profile \
+                     was written. Fix the credentials, or pass --no-proxy-check to skip this test.",
+                ));
+            }
+            kind => {
+                // No answer is not proof of bad credentials: warn and continue.
+                log::warn(format!(
+                    "  {} ({:?}) - continuing; the profile is still worth writing",
+                    res.detail.clone().unwrap_or_default(),
+                    kind
+                ));
+                if let Some(hint) = res.hint() {
+                    log::info(format!("  {hint}"));
+                }
+            }
+        }
+    }
+
+    // Relay list BEFORE the device: it is the only API call that needs no
+    // account, so a network that blocks api.mullvad.net must fail here rather
+    // than after a device slot has been spent.
+    let mut api: Option<Mullvad> = None;
+    let relay_data = if a.dry_run {
+        match &a.relay_cache {
+            Some(path) => {
+                let text = crate::util::fs::read_text(&state::expand_tilde(path), 8 * 1024 * 1024)?;
+                serde_json::from_str::<RelayList>(&text)
+                    .map_err(|e| Error::user(format!("relay cache {path}: {e}")))?
+            }
+            None => {
+                log::info("  dry run: placeholder relay; api.mullvad.net is not contacted");
+                placeholder_relays()
+            }
+        }
+    } else {
+        let mv = Mullvad::with_defaults(account.as_deref(), a.common.api_proxy.as_deref())?;
+        match mv.relays() {
+            Ok(d) => {
+                api = Some(mv);
+                d
+            }
+            Err(e) if e.is_network() && a.common.api_proxy.is_none() => {
+                // Hostile network: every API call fails, and the chain cannot
+                // be built without relays. NodeMaven is the one path this tool
+                // already trusts, so try it once, automatically.
+                log::warn(format!("  api.mullvad.net is unreachable directly: {e}"));
+                log::info("  retrying the API through NodeMaven (it sees the hostname,");
+                log::info("  not the TLS contents)");
+                // The *full* username - the one the preflight just
+                // authenticated with. A bare base login is a different
+                // request and the gateway is free to refuse it.
+                let proxy = nm_proxy_url(&username, &nm_pass, &a.nm.nm_host, a.nm.nm_port)?;
+                let mv2 = Mullvad::with_defaults(account.as_deref(), Some(&proxy))?;
+                let d = match mv2.relays() {
+                    Ok(d) => {
+                        log::ok("  api.mullvad.net reachable through NodeMaven");
+                        api = Some(mv2);
+                        d
+                    }
+                    Err(e2) => {
+                        // Third route, and the only one that works while the
+                        // chain is already up: Surge's own HTTP listener
+                        // (127.0.0.1:6152) exits through Mullvad, so the API
+                        // is reachable even when the ISP filters it directly.
+                        let Some(proxy) = surge_http_proxy() else {
+                            api_path_hint();
+                            return Err(Error::with_source(
+                                "the Mullvad API is unreachable directly and through \
+                                 NodeMaven (the NodeMaven pair is checked before this \
+                                 point, so a wrong password would have stopped setup \
+                                 already). `surgechain doctor --network` shows every route",
+                                e2,
+                            ));
+                        };
+                        log::info(format!(
+                            "  Surge's HTTP proxy answers on {proxy} - trying it"
+                        ));
+                        let mv3 = Mullvad::new(
+                            account.as_deref(),
+                            Some(&proxy),
+                            Duration::from_secs(20),
+                        )?;
+                        match mv3.relays() {
+                            Ok(d) => {
+                                log::ok("  api.mullvad.net reachable through Surge's proxy");
+                                api = Some(mv3);
+                                d
+                            }
+                            Err(e3) => {
+                                api_path_hint();
+                                return Err(Error::with_source(
+                                    format!(
+                                        "the Mullvad API is unreachable on every route \
+                                         (direct, NodeMaven, Surge 6152): {e3}"
+                                    ),
+                                    e2,
+                                ));
+                            }
+                        }
+                    }
+                };
+                d
+            }
+            Err(e) => return Err(e),
+        }
+    };
+
+    if a.dry_run {
+        log::step("Mullvad: dry run, no device is registered");
+    } else {
+        log::step("Mullvad: registering a dedicated WireGuard device");
+    }
+    let reg = if a.dry_run {
+        // Visibly-fake placeholder, not a generated key: a dry run must not
+        // hand out a usable secret in a transcript.
+        let kp = Keypair::from_secret([0u8; 32]);
+        mullvad::Registration {
+            private_key: kp.secret_base64(),
+            public_key: kp.public_base64(),
+            device: Device {
+                id: "dry-run".into(),
+                name: Some("dry-run".into()),
+                pubkey: Some(kp.public_base64()),
+                hijack_dns: None,
+                created: Some("now".into()),
+                ipv4_address: Some("10.69.122.190/32".into()),
+                ipv6_address: Some("fc00:bbbb:bbbb:bb01::6:7abd/128".into()),
+            },
+        }
+    } else {
+        let mv = api
+            .as_ref()
+            .ok_or_else(|| Error::context("no Mullvad API client"))?;
+        let opts = RegisterOptions {
+            reuse: a.reuse_device.clone(),
+            evict: a.evict.clone(),
+            confirmed: a.yes,
+        };
+        mullvad::register_device(mv, &opts)?
+    };
+
+    let want_relay =
+        a.wg.mullvad_location
+            .clone()
+            .unwrap_or_else(|| location.split('/').next().unwrap_or(&location).to_string());
+    let relay = pick_relay(&relay_data, Some(&want_relay), &mut OsRng)?;
+    let geo = relay_data
+        .locations
+        .get(&relay.location)
+        .map(|l| format!("{}/{}", l.country, l.city))
+        .unwrap_or_else(|| relay.location.clone());
+    log::info(format!(
+        "  relay: {} ({}) · {geo}",
+        relay.hostname, relay.ipv4_addr_in
+    ));
+
+    let ports = parse_ports(a.wg.tcp_ports.as_deref().unwrap_or("443,80,5001"))?;
+    for p in &ports {
+        if !UDP2TCP_PORTS.contains(p) {
+            log::warn(format!(
+                "TCP {p} is not one of Mullvad's udp2tcp ports {UDP2TCP_PORTS:?}"
+            ));
+        }
+    }
+    let proxy_name =
+        a.nm.proxy_name
+            .clone()
+            .unwrap_or_else(|| format!("NodeMaven-{}", loc.country.to_uppercase()));
+    let self_ip = reg
+        .device
+        .ipv4_address
+        .as_deref()
+        .unwrap_or("")
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let self_ip_v6 = reg
+        .device
+        .ipv6_address
+        .as_deref()
+        .unwrap_or("")
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let conf_path = a
+        .conf
+        .as_deref()
+        .map(|c| state::expand_tilde(c).to_string_lossy().into_owned());
+
+    let s = State {
+        version: VERSION.to_string(),
+        created: now_rfc3339(),
+        mullvad_account: account,
+        wireguard: state::WireGuardState {
+            private_key: reg.private_key,
+            public_key: reg.public_key,
+            self_ip,
+            self_ip_v6,
+            dns: a.wg.dns.clone(),
+            mtu: a.wg.mtu,
+            device_id: Some(reg.device.id.clone()),
+            device_name: reg.device.name.clone(),
+        },
+        relay: state::RelayState {
+            hostname: relay.hostname.clone(),
+            location: relay.location.clone(),
+            ipv4: relay.ipv4_addr_in.clone(),
+            ipv6: relay.ipv6_addr_in.clone(),
+            public_key: relay.public_key.clone(),
+            tcp_port: ports[0],
+        },
+        bridge: state::BridgeState {
+            listen_host: a.wg.listen_host.clone(),
+            listen_port: a.wg.listen_port,
+            tcp_ports: ports,
+            idle_reconnect: a.wg.idle_reconnect,
+        },
+        nodemaven: state::NodeMavenState {
+            base_user: login.value.clone(),
+            password: nm_pass,
+            username,
+            sid,
+            location: loc,
+            location_label: location,
+            host: a.nm.nm_host.clone(),
+            port: a.nm.nm_port,
+            proxy_name,
+        },
+        process_rule: a.process_rule.clone(),
+        conf_path,
+    };
+    if a.dry_run {
+        // Nothing is saved, installed, probed or written: `--dry-run` used to
+        // do all four (field report, 2026-12-23).
+        let text = surge::render_full(&params_from_state(&s))?;
+        log::step("dry run - nothing was written, installed or probed");
+        log::info("  the keys/IPs below are placeholders; drop --dry-run to register");
+        log::info("  a real device and write the profile");
+        println!("{text}");
+        return Ok(0);
+    }
+
+    state::save(&dir, &s)?;
+
+    if a.install_service {
+        // Point the agent at THIS binary, then make sure the shim is really
+        // serving. `setup` used to stop at "LaunchAgent installed" and leave a
+        // not-loaded job for the user to start by hand.
+        let exe = std::env::current_exe()
+            .map_err(|e| Error::with_source("locating the current binary", e))?;
+        crate::service::point_at(&exe, &dir)?;
+        crate::service::ensure(&dir)?;
+    } else {
+        // Python restarted an already-installed agent here (macOS only).
+        crate::service::restart_if_installed(&dir)?;
+    }
+
+    // Probe BEFORE the profile is written: Surge auto-reloads a changed
+    // profile and the probe shares its static key (Python's ordering).
+    let mut verified = true;
+    if !a.no_verify {
+        log::step("verifying (before the profile is written)");
+        verified = verify(&s, a.wg.timeout, a.wg.no_wg_check, true, true);
+    }
+    if let Some(conf) = &s.conf_path {
+        let path = PathBuf::from(conf);
+        let backup = surge::write_profile(&path, &params_from_state(&s))?;
+        match backup {
+            Some(b) => log::step(format!(
+                "wrote {} (backup: {})",
+                path.display(),
+                b.file_name().unwrap_or_default().to_string_lossy()
+            )),
+            None => log::step(format!("wrote {}", path.display())),
+        }
+    } else {
+        log::step("no --conf given; config not written (state saved)");
+    }
+    if !verified {
+        log::warn("the profile was written anyway, but the tunnel did not verify —");
+        log::info("    fix the shim/port first, then activate it in Surge.");
+    }
+    next_steps(&s);
+    Ok(0)
+}
+
+/// `socks5h://user:pass@host:port`, percent-encoded by `Url` so a password
+/// with `@` or `/` in it still produces a valid proxy URL.
+fn nm_proxy_url(user: &str, pass: &str, host: &str, port: u16) -> Result<String> {
+    let mut url = reqwest::Url::parse(&format!("socks5h://{host}:{port}"))
+        .map_err(|e| Error::user(format!("building the API proxy URL: {e}")))?;
+    url.set_username(user)
+        .map_err(|_| Error::user("the NodeMaven username cannot be used in a URL"))?;
+    url.set_password(Some(pass))
+        .map_err(|_| Error::user("the NodeMaven password cannot be used in a URL"))?;
+    Ok(url.to_string())
+}
+
+/// A relay that cannot exist (TEST-NET-1 address, placeholder key), so
+/// `--dry-run` renders a complete profile without touching the network.
+fn placeholder_relays() -> RelayList {
+    let relay = Relay {
+        hostname: "no-osl-wg-001".into(),
+        location: "no-osl".into(),
+        active: true,
+        weight: Some(100),
+        ipv4_addr_in: "192.0.2.10".into(),
+        ipv6_addr_in: None,
+        public_key: "Zm9vYmFyYmF6cXV1eGNvcmdlZ3JhdWx0Z2FycGx5".into(),
+        daita: None,
+        stboot: None,
+    };
+    let mut locations = BTreeMap::new();
+    locations.insert(
+        "no-osl".to_string(),
+        mullvad::Location {
+            country: "Norway".into(),
+            city: "Oslo".into(),
+        },
+    );
+    RelayList {
+        wireguard: WireGuardSection {
+            relays: vec![relay],
+        },
+        locations,
+    }
+}
+
+fn doctor(a: DoctorArgs) -> Result<i32> {
+    let dir = state::expand_tilde(&a.common.state_dir);
+    if a.network {
+        return api_paths(
+            &dir,
+            a.common.api_proxy.as_deref(),
+            a.common.mullvad_account.as_deref(),
+        );
+    }
+    crate::doctor::run(&dir, a.fix, a.purge_state, a.from.as_deref().map(Path::new))
+}
+
+/// Print resolvers, the two names that matter, and two literal-IP probes.
+/// Returns "api.mullvad.net resolves" and "the NodeMaven gateway resolves":
+/// everything else in the chain is downstream of those two answers.
+fn print_network_layers() -> (bool, bool) {
+    let rs = crate::net::health::resolvers();
+    if rs.is_empty() {
+        log::info("  resolvers: (none found)");
+    } else {
+        log::info(format!("  resolvers: {}", rs.join(", ")));
+    }
+    let api = crate::net::health::resolve("api.mullvad.net", 443);
+    log::info(format!("  DNS {}", api.summary()));
+    let nm = crate::net::health::resolve(crate::NODEMAVEN_HOST, crate::NODEMAVEN_SOCKS_PORT);
+    log::info(format!("  DNS {}", nm.summary()));
+    // Literal addresses: no name server involved, so this is the line that
+    // says "the internet works, only DNS is broken".
+    for (ip, port) in [("1.1.1.1", 443u16), ("9.9.9.9", 443)] {
+        match crate::net::health::tcp_ok(ip, port, Duration::from_secs(3)) {
+            Ok(ms) => log::info(format!("  TCP {ip}:{port:<4}  ok   {ms:>6} ms")),
+            Err(e) => log::warn(format!("  TCP {ip}:{port:<4}  fail {e}")),
+        }
+    }
+    (api.ok(), nm.ok())
+}
+
+/// `doctor --network`: try every route to api.mullvad.net and print the whole
+/// error of each, in order, with timings. On a filtering network the question
+/// is never "reachable?" but *which hop* ate the packet - and only the last
+/// cause of a reqwest error says so. Writes nothing.
+fn api_paths(dir: &std::path::Path, api_proxy: Option<&str>, account: Option<&str>) -> Result<i32> {
+    log::step("doctor --network: every route to api.mullvad.net");
+    let cfg = config::load(dir)?.unwrap_or_default();
+    log::info(format!(
+        "  config: nm-user {}, location {}, isp {}",
+        cfg.nm_user.as_deref().unwrap_or("-"),
+        cfg.location.as_deref().unwrap_or("-"),
+        cfg.isp.as_deref().unwrap_or("-")
+    ));
+    let (api_dns, nm_dns) = print_network_layers();
+    log::info(format!(
+        "  Mullvad app: {}",
+        if mullvad_app_running() {
+            "process running (that is not the same as connected - see DNS above)"
+        } else {
+            "not running"
+        }
+    ));
+
+    let mut routes: Vec<(String, Option<String>)> = vec![("direct".into(), None)];
+    if let (Some(base), Some(pass)) = (cfg.nm_user.clone(), cfg.nm_pass.clone()) {
+        let host = crate::NODEMAVEN_HOST;
+        let port = crate::NODEMAVEN_SOCKS_PORT;
+        if let Ok(url) = nm_proxy_url(&base, &pass, host, port) {
+            routes.push(("NodeMaven, base login".into(), Some(url)));
+        }
+        if let Some(location) = cfg.location.clone() {
+            if let Ok(loc) = nodemaven::parse_location(&location) {
+                let opts = UsernameOptions {
+                    sid: Some(nodemaven::new_sid()),
+                    isp: cfg.isp.clone(),
+                    zip: None,
+                    filter: "medium".into(),
+                    speed_fast: false,
+                    mobile: false,
+                    ipv4_only: false,
+                    ttl: None,
+                    norotate: false,
+                    rotating: false,
+                };
+                if let Ok(full) = nodemaven::build_username(&base, &loc, &opts) {
+                    if let Ok(url) = nm_proxy_url(&full, &pass, host, port) {
+                        routes.push(("NodeMaven, targeted login".into(), Some(url)));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(p) = api_proxy {
+        routes.push(("--api-proxy".into(), Some(p.to_string())));
+    }
+
+    let mut working: Vec<String> = Vec::new();
+    for (label, proxy) in &routes {
+        let started = std::time::Instant::now();
+        let res = Mullvad::new(account, proxy.as_deref(), Duration::from_secs(12))
+            .and_then(|mv| mv.relays());
+        let ms = started.elapsed().as_millis();
+        match res {
+            Ok(d) => {
+                let n = d.wireguard.relays.iter().filter(|r| r.active).count();
+                log::ok(format!("  {label:26} ok   {ms:6} ms, {n} active relays"));
+                working.push(label.clone());
+            }
+            Err(e) => log::warn(format!("  {label:26} fail {ms:6} ms, {e}")),
+        }
+    }
+
+    log::info("");
+    if !api_dns && !nm_dns {
+        log::error("  verdict: this Mac has no working DNS - no route can succeed, and the");
+        log::error("  API is not the problem. Wait until a name resolves (Mullvad app:");
+        log::error("  'Connected'), then: curl -sS -m 10 https://am.i.mullvad.net/json");
+        return Ok(2);
+    }
+    if !api_dns {
+        log::warn("  api.mullvad.net does not resolve here (DNS filtering) - only a proxy route can reach it");
+    }
+    if working.iter().any(|l| l == "direct") {
+        log::ok(
+            "  verdict: the API answers directly - quit the Mullvad app and run `surgechain setup`",
+        );
+        return Ok(0);
+    }
+    if let Some(label) = working.first() {
+        log::ok(format!(
+            "  verdict: the API answers through '{label}' - give setup that URL with --api-proxy"
+        ));
+        return Ok(0);
+    }
+    log::error("  verdict: no route to api.mullvad.net from this machine");
+    api_path_hint();
+    Ok(2)
+}
+
+fn next_steps(s: &State) {
+    let nm = &s.nodemaven;
+    log::info("");
+    log::info("─".repeat(72));
+    log::info(format!(
+        "  Mullvad exit : {} → {}",
+        s.relay.hostname, s.wireguard.self_ip
+    ));
+    log::info(format!(
+        "  Transport    : UDP-over-TCP, relay TCP {}",
+        s.relay.tcp_port
+    ));
+    log::info(format!(
+        "  Shim         : udp://{}:{}",
+        s.bridge.listen_host, s.bridge.listen_port
+    ));
+    log::info(format!(
+        "  Residential  : {} → policy {}",
+        nm.location_label, nm.proxy_name
+    ));
+    log::info("─".repeat(72));
+    log::info("  1. shim running?   surgechain service status");
+    log::info("  2. Surge → Profile → reload the profile, then set it active");
+    log::info("  3. Surge → Dashboard: 'Mullvad' should show a live WireGuard handshake");
+    log::info(format!(
+        "  4. open Chrome → https://ipinfo.io  (expect {})",
+        nm.location_label
+    ));
+    log::info("");
+    log::info("  new residential IP :  surgechain rotate");
+    log::info("  new Mullvad relay  :  surgechain relay --mullvad-location 'Sweden/Gothenburg'");
+    log::info("  full check         :  surgechain verify");
+}
+
+fn rotate(a: RotateArgs) -> Result<i32> {
+    let dir = state::expand_tilde(&a.common.state_dir);
+    let mut s = state::load(&dir)?;
+    let base =
+        a.nm.nm_user
+            .clone()
+            .unwrap_or_else(|| s.nodemaven.base_user.clone());
+    let pwd =
+        a.nm.nm_pass
+            .clone()
+            .unwrap_or_else(|| s.nodemaven.password.clone());
+    let sid = a.nm.sid.clone().unwrap_or_else(nodemaven::new_sid);
+    // As Python: targeting flags come from THIS invocation; options not
+    // repeated fall back to defaults, not the previous session's values.
+    let username =
+        nodemaven::build_username(&base, &s.nodemaven.location, &nm_opts(&a.nm, sid.clone()))?;
+    s.nodemaven.username = username;
+    s.nodemaven.sid = sid.clone();
+    s.nodemaven.base_user = base;
+    s.nodemaven.password = pwd;
+    state::save(&dir, &s)?;
+    log::info(format!("new session {sid}"));
+    log::info(format!("username: {}", s.nodemaven.username));
+    if s.conf_path.is_some() {
+        rewrite_conf(&s)?;
+        log::info("reload the profile in Surge");
+    }
+    if !a.nm.no_proxy_check {
+        let nm = &s.nodemaven;
+        let res = nodemaven::check(
+            &nm.username,
+            &nm.password,
+            &nm.host,
+            nm.port,
+            Duration::from_secs(25),
+        );
+        if res.ok {
+            log::ok(format!(
+                "exit IP {} — {}",
+                res.ip.unwrap_or_default(),
+                res.detail.unwrap_or_default()
+            ));
+        } else {
+            log::error(res.detail.unwrap_or_default());
+        }
+    }
+    Ok(0)
+}
+
+fn relay(a: RelayArgs) -> Result<i32> {
+    let dir = state::expand_tilde(&a.common.state_dir);
+    let mut s = state::load(&dir)?;
+    let mv = Mullvad::with_defaults(s.mullvad_account.as_deref(), a.common.api_proxy.as_deref())?;
+    let data = mv.relays()?;
+    let want =
+        a.wg.mullvad_location
+            .clone()
+            .unwrap_or_else(|| s.relay.location.clone());
+    let r = pick_relay(&data, Some(&want), &mut OsRng)?;
+    s.relay.hostname = r.hostname.clone();
+    s.relay.location = r.location.clone();
+    s.relay.ipv4 = r.ipv4_addr_in.clone();
+    s.relay.ipv6 = r.ipv6_addr_in.clone();
+    s.relay.public_key = r.public_key.clone();
+    // A4 fixed: without --tcp-ports the configured ports are kept. Python's
+    // argparse default silently reset them on every `relay` invocation.
+    if let Some(spec) = &a.wg.tcp_ports {
+        let ports = parse_ports(spec)?;
+        s.bridge.tcp_ports = ports.clone();
+        s.relay.tcp_port = ports[0];
+    }
+    state::save(&dir, &s)?;
+    log::info(format!(
+        "relay → {} ({}) tcp {}",
+        r.hostname, r.ipv4_addr_in, s.relay.tcp_port
+    ));
+    rewrite_conf(&s)?;
+    // The shim must reconnect to the NEW relay: restart an installed agent.
+    // When none was ever installed, install one instead of a silent no-op
+    // (field report 2026-12-24: `service install` had to be run by hand).
+    let installed = crate::service::plist_path()
+        .map(|p| p.exists())
+        .unwrap_or(false);
+    if installed {
+        crate::service::restart_if_installed(&dir)?;
+    } else {
+        crate::service::ensure(&dir)?;
+    }
+    if !a.wg.no_wg_check {
+        std::thread::sleep(Duration::from_secs(1));
+        verify(&s, a.wg.timeout, false, true, true);
+    }
+    Ok(0)
+}
+
+fn verify_cmd(a: VerifyArgs) -> Result<i32> {
+    let dir = state::expand_tilde(&a.common.state_dir);
+    let s = state::load(&dir)?;
+    // A shim that is not installed, not loaded or not bound is the most common
+    // reason [1/3] fails. Bring it up here instead of printing a hint the user
+    // has to turn into a second command.
+    crate::service::ensure(&dir)?;
+    // Talking to a shim built from older code is the single most confusing
+    // failure: say so before the probe, not after it fails.
+    crate::deploy::stale_warning();
+    if a.tcp_only {
+        return Ok(if tcp_liveness(&s, a.wg.timeout) { 0 } else { 2 });
+    }
+    Ok(
+        if verify(&s, a.wg.timeout, a.wg.no_wg_check, a.no_proxy_check, false) {
+            0
+        } else {
+            2
+        },
+    )
+}
+
+/// `setup` failing on the Mullvad API is not fatal when a state already
+/// exists: the CLI can prove the user does not need setup again.
+fn setup_network_hint(dir: &Path, e: &Error) {
+    if !e.is_network() {
+        return;
+    }
+    let Ok(s) = state::load(dir) else {
+        return;
+    };
+    log::info("");
+    log::info("  you do not need setup again on this Mac: state.json already holds");
+    log::info(format!(
+        "  device '{}' ({}) on relay {} ({}).",
+        s.wireguard
+            .device_name
+            .clone()
+            .unwrap_or_else(|| "?".into()),
+        s.wireguard.self_ip,
+        s.relay.hostname,
+        s.relay.ipv4
+    ));
+    log::info("  the API is only needed to register a device, switch relay, or list/evict");
+    log::info("  day to day:   surgechain service status · surgechain verify");
+}
+
+fn devices(a: DevicesArgs) -> Result<i32> {
+    let account = account_or_ask(&a.common)?;
+    let mv = Mullvad::with_defaults(Some(&account), a.common.api_proxy.as_deref())?;
+    let devices = mv.devices()?;
+    let me = mv.me()?;
+    log::info(format!(
+        "{}/{} device slots used",
+        devices.len(),
+        me.device_limit()
+    ));
+    let mut sorted: Vec<&Device> = devices.iter().collect();
+    sorted.sort_by(|x, y| x.created.cmp(&y.created));
+    for d in sorted {
+        log::info(format!("  {}", d.display_line()));
+    }
+    // Python printed "newest (the one that gets evicted)" here; nothing is
+    // ever evicted implicitly now (A7/A8), so the hint is gone.
+    Ok(0)
+}
+
+fn evict(a: EvictArgs) -> Result<i32> {
+    let target = match (&a.device_id, &a.name) {
+        (Some(id), None) => id.clone(),
+        (None, Some(name)) => name.clone(),
+        (Some(_), Some(_)) => return Err(Error::user("give --device-id or --name, not both")),
+        (None, None) => {
+            return Err(Error::user(
+                "evict needs an explicit --device-id or --name; there is no \
+                 implicit 'newest' target",
+            ))
+        }
+    };
+    let account = account_or_ask(&a.common)?;
+    let mv = Mullvad::with_defaults(Some(&account), a.common.api_proxy.as_deref())?;
+    let devices = mv.devices()?;
+    if devices.is_empty() {
+        log::info("no devices");
+        return Ok(0);
+    }
+    let dev = mullvad::evict(&mv, &devices, &target, a.yes)?;
+    log::info(format!("deleted {} ({})", dev.name_or_unknown(), dev.id));
+    Ok(0)
+}
+
+fn locations(a: LocationsArgs) -> Result<i32> {
+    let mv = Mullvad::with_defaults(None, a.common.api_proxy.as_deref())?;
+    let data = mv.relays()?;
+    let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
+    for r in &data.wireguard.relays {
+        if r.active {
+            *counts.entry(r.location.as_str()).or_insert(0) += 1;
+        }
+    }
+    log::info("Mullvad WireGuard locations (use with --mullvad-location):");
+    for (code, n) in &counts {
+        if let Some(l) = data.locations.get(*code) {
+            log::info(format!(
+                "  {code:10} {}/{:<22} {n} relays",
+                l.country, l.city
+            ));
+        }
+    }
+    log::info("");
+    log::info(
+        "NodeMaven targeting: --location 'Country' or 'Country/City' \
+         (or 'Country/Region/City'); ~190 countries, ISO-2 codes.",
+    );
+    Ok(0)
+}
+
+fn show(a: ShowArgs) -> Result<i32> {
+    let s = state::load(&state::expand_tilde(&a.state_dir))?;
+    if a.conf_only {
+        print!("{}", surge::render_full(&params_from_state(&s))?);
+    } else {
+        let shown = if a.secrets { s } else { s.redacted_clone() };
+        println!("{}", state::to_json(&shown)?);
+    }
+    Ok(0)
+}
+
+fn bridge(a: BridgeArgs) -> Result<i32> {
+    let s = state::load(&state::expand_tilde(&a.state_dir))?;
+    let ports = if s.bridge.tcp_ports.is_empty() {
+        vec![s.relay.tcp_port]
+    } else {
+        s.bridge.tcp_ports.clone()
+    };
+    let listen = socket_addr(&s.bridge.listen_host, s.bridge.listen_port)?;
+    let relay: IpAddr = s
+        .relay
+        .ipv4
+        .parse()
+        .map_err(|_| Error::user(format!("relay ipv4 '{}' does not parse", s.relay.ipv4)))?;
+    let mut cfg = tun::Config::new(listen, relay, ports)?;
+    cfg.idle_reconnect = Duration::from_secs_f64(s.bridge.idle_reconnect.max(0.0));
+    cfg.verbose = !a.quiet;
+    let handle = match tun::start(cfg) {
+        Ok(h) => h,
+        Err(e) => {
+            // "Address already in use" with no owner named is the second most
+            // confusing failure after the stale binary: usually a `bridge`
+            // left running from a previous run, holding the agent's port.
+            if let Some(who) = crate::service::shim_listening(listen.port()) {
+                return Err(Error::user(format!(
+                    "udp/{} is already bound ({who}); another shim is running. \
+                     `surgechain service status` shows the agent, `surgechain doctor --fix` \
+                     stops a stale one.",
+                    listen.port()
+                )));
+            }
+            return Err(e);
+        }
+    };
+    if !a.quiet {
+        log::info(format!(
+            "udp2tcp shim on udp://{} — Ctrl-C to stop",
+            handle.local_addr()
+        ));
+    }
+    // `wait()` stops the shim; `serve()` keeps it running. Using `wait()`
+    // here made `bridge` exit 0 immediately, which is exactly the
+    // "job state = exited" loop the user saw while nothing listened.
+    handle.serve()?;
+    Ok(0)
+}
+
+// ── config ──────────────────────────────────────────────────────────────────
+
+/// Fill the setup flags from the saved config, one flag at a time. Command
+/// line and environment always win; a boolean can only be turned on.
+fn apply_config(a: &mut SetupArgs, c: config::Config) {
+    a.common.mullvad_account = a.common.mullvad_account.take().or(c.mullvad_account);
+    a.nm.nm_user = a.nm.nm_user.take().or(c.nm_user);
+    a.nm.nm_pass = a.nm.nm_pass.take().or(c.nm_pass);
+    a.nm.isp = a.nm.isp.take().or(c.isp);
+    a.nm.proxy_name = a.nm.proxy_name.take().or(c.proxy_name);
+    a.location = a
+        .location
+        .take()
+        .filter(|s| !s.trim().is_empty())
+        .or(c.location);
+    a.wg.mullvad_location = a.wg.mullvad_location.take().or(c.mullvad_location);
+    a.wg.tcp_ports = a.wg.tcp_ports.take().or(c.tcp_ports);
+    a.conf = a.conf.take().or(c.conf);
+    a.install_service = a.install_service || c.install_service.unwrap_or(false);
+}
+
+/// `(label, value)` pairs for the printed summary. The caller passes an
+/// already-masked `Config` when the password must not be shown.
+fn describe(c: &config::Config) -> Vec<(&'static str, String)> {
+    let mut v = Vec::new();
+    let mut push = |k: &'static str, o: &Option<String>| {
+        if let Some(s) = o {
+            v.push((k, s.clone()));
+        }
+    };
+    push("mullvad-account", &c.mullvad_account);
+    push("nm-user", &c.nm_user);
+    push("nm-pass", &c.nm_pass);
+    push("location", &c.location);
+    push("isp", &c.isp);
+    push("mullvad-location", &c.mullvad_location);
+    push("conf", &c.conf);
+    push("tcp-ports", &c.tcp_ports);
+    push("proxy-name", &c.proxy_name);
+    if let Some(b) = c.install_service {
+        v.push(("install-service", b.to_string()));
+    }
+    v
+}
+
+/// The one escape hatch this network has left: the Mullvad app the user
+/// already runs reaches `api.mullvad.net` through its own tunnel, and the API
+/// is only needed once, during `setup`.
+fn api_path_hint() {
+    log::info("");
+    if mullvad_app_running() {
+        log::info("  the Mullvad app is running but api.mullvad.net does not answer through");
+        log::info("  it: it is either not connected yet, or this network blocks its default");
+        log::info("  protocol too. Connect it (WireGuard-over-TCP / obfuscation, whichever");
+        log::info("  works there) and confirm with `curl -sS -m 8 https://am.i.mullvad.net/json`.");
+    } else {
+        log::info("  no API path from this network. The Mullvad app already on this Mac");
+        log::info("  reaches api.mullvad.net through its own tunnel:");
+    }
+    log::info("    1. start the Mullvad app and connect it");
+    log::info("    2. rerun setup with --no-wg-check (its tunnel is in the probe's way)");
+    log::info("    3. quit the app before you activate the profile in Surge");
+    log::info("  or hand the API a proxy: --api-proxy http://127.0.0.1:6152 (Surge)");
+    log::info("  (the API is only needed for a NEW device, `relay`, `devices`/`evict`;");
+    log::info("   with a state.json already on disk, `surgechain verify` needs none of it)");
+}
+
+/// Surge Mac's HTTP listener (127.0.0.1:6152 by default) if it is up. Only
+/// used as a last resort for the API: while the chain runs, that listener is
+/// already inside it.
+fn surge_http_proxy() -> Option<String> {
+    const ADDR: &str = "127.0.0.1:6152";
+    let sa: SocketAddr = ADDR.parse().ok()?;
+    std::net::TcpStream::connect_timeout(&sa, Duration::from_millis(300))
+        .ok()
+        .map(|_| format!("http://{ADDR}"))
+}
+
+fn mullvad_app_running() -> bool {
+    std::process::Command::new("pgrep")
+        .args(["-f", "Mullvad VPN.app"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn config_cmd(a: ConfigArgs) -> Result<i32> {
+    let dir = state::expand_tilde(&a.state_dir);
+    match a.action {
+        ConfigAction::Init(i) => config_init(&dir, i),
+        ConfigAction::Show(s) => config_show(&dir, s),
+        ConfigAction::Path => {
+            log::info(config::file(&dir).display());
+            Ok(0)
+        }
+        ConfigAction::Clear => {
+            let p = config::file(&dir);
+            if config::clear(&dir)? {
+                log::ok(format!("  removed {}", p.display()));
+            } else {
+                log::info(format!("  nothing to remove at {}", p.display()));
+            }
+            Ok(0)
+        }
+    }
+}
+
+/// `setup`'s flags, asked once and stored at 0600 for every later run.
+fn config_init(dir: &std::path::Path, a: ConfigInitArgs) -> Result<i32> {
+    let mut cfg = config::load(dir)?.unwrap_or_default();
+    log::step("saving the setup flags (0600, this machine only)");
+
+    cfg.mullvad_account = a
+        .mullvad_account
+        .or(cfg.mullvad_account)
+        .or_else(|| ask("Mullvad account number (16 digits)", false));
+    if let Some(acc) = &cfg.mullvad_account {
+        if acc.len() != 16 || !acc.chars().all(|c| c.is_ascii_digit()) {
+            log::warn(format!("  account {acc:?} is not 16 digits - saved anyway"));
+        }
+    }
+
+    // The gateway login is the *Proxy Username* from the dashboard. An e-mail
+    // is folded (`name@domain.com` -> `name_domain_com`) because that is what
+    // the dashboard shows for most accounts; a value without '@' is trusted
+    // as-is. Getting this wrong is the 0x01 field bug, so it is printed.
+    let raw = a
+        .nm_user
+        .or_else(|| cfg.nm_user.clone())
+        .or_else(|| ask("NodeMaven Proxy Username (dashboard -> Proxy Setup)", false));
+    if let Some(raw) = raw {
+        let login = nodemaven::normalize_login(&raw);
+        if let Some(note) = &login.note {
+            log::info(format!("  {note}"));
+        }
+        nodemaven::validate_login(&login.value)?;
+        cfg.nm_user = Some(login.value);
+    }
+    cfg.nm_pass = a
+        .nm_pass
+        .or(cfg.nm_pass)
+        .or_else(|| ask("NodeMaven Proxy Password", true));
+
+    cfg.location = a
+        .location
+        .or(cfg.location)
+        .or_else(|| ask("Residential location (e.g. UK or UK/London)", false));
+    cfg.isp = a
+        .isp
+        .or(cfg.isp)
+        .or_else(|| ask("Carrier filter (empty = any, e.g. bt)", false));
+    cfg.mullvad_location = a.mullvad_location.or(cfg.mullvad_location).or_else(|| {
+        ask(
+            "Mullvad exit (empty = same country, e.g. Norway/Oslo)",
+            false,
+        )
+    });
+    cfg.conf = a.conf.or(cfg.conf).or_else(|| {
+        ask(
+            "Surge profile to merge into (empty = print to stdout)",
+            false,
+        )
+    });
+    cfg.tcp_ports = a.tcp_ports.or(cfg.tcp_ports);
+
+    if a.no_install_service {
+        cfg.install_service = Some(false);
+    } else if cfg.install_service.is_none() {
+        cfg.install_service = Some(true);
+    }
+
+    let path = config::save(dir, &cfg)?;
+    log::ok(format!("  saved {}", path.display()));
+    log::info("");
+    for (k, v) in describe(&config::masked(&cfg)) {
+        log::info(format!("    {k:18} {v}"));
+    }
+    log::info("");
+    log::info("  `surgechain setup` now uses these unless a flag overrides one.");
+
+    if a.no_check {
+        return Ok(0);
+    }
+    let (Some(user), Some(pass), Some(location)) = (
+        cfg.nm_user.as_deref(),
+        cfg.nm_pass.as_deref(),
+        cfg.location.as_deref(),
+    ) else {
+        log::warn("  no credential test: username, password or location is missing");
+        return Ok(0);
+    };
+    log::step("testing the saved credentials (one SOCKS5 request)");
+    let loc = nodemaven::parse_location(location)?;
+    let opts = UsernameOptions {
+        sid: Some(nodemaven::new_sid()),
+        isp: cfg.isp.clone(),
+        zip: None,
+        filter: "medium".into(),
+        speed_fast: false,
+        mobile: false,
+        ipv4_only: false,
+        ttl: None,
+        norotate: false,
+        rotating: false,
+    };
+    let username = nodemaven::build_username(user, &loc, &opts)?;
+    log::info(format!("  username sent: {username}"));
+    let res = nodemaven::check(
+        &username,
+        pass,
+        crate::NODEMAVEN_HOST,
+        crate::NODEMAVEN_SOCKS_PORT,
+        Duration::from_secs(25),
+    );
+    match res.kind {
+        nodemaven::CheckKind::Ok => {
+            log::ok(format!(
+                "  auth ok, exit {} - {}",
+                res.ip.clone().unwrap_or_default(),
+                res.detail.clone().unwrap_or_default()
+            ));
+            Ok(0)
+        }
+        nodemaven::CheckKind::Auth => {
+            log::error(format!("  {}", res.detail.clone().unwrap_or_default()));
+            if let Some(h) = res.hint() {
+                log::info(format!("  {h}"));
+            }
+            log::info(
+                "  nothing else was changed; fix the pair and run `surgechain config init` again",
+            );
+            Ok(2)
+        }
+        kind => {
+            log::warn(format!(
+                "  not verified ({kind:?}): {}",
+                res.detail.clone().unwrap_or_default()
+            ));
+            if let Some(h) = res.hint() {
+                log::info(format!("  {h}"));
+            }
+            log::info("  the values were saved regardless; `surgechain setup` repeats this test");
+            Ok(0)
+        }
+    }
+}
+
+fn config_show(dir: &std::path::Path, a: ConfigShowArgs) -> Result<i32> {
+    let path = config::file(dir);
+    let Some(cfg) = config::load(dir)? else {
+        log::info(format!(
+            "  no config at {} - run `surgechain config init`",
+            path.display()
+        ));
+        return Ok(0);
+    };
+    let mode = crate::util::fs::mode_of(&path).map(|m| format!("{:04o}", m & 0o777));
+    log::info(format!(
+        "{}  ({})",
+        path.display(),
+        mode.unwrap_or_else(|| "unknown mode".into())
+    ));
+    // A password on a pipe reaches files and scrollback; a terminal does not
+    // keep it either way, so --secrets is only honoured on one.
+    let show_secret = a.secrets && std::io::stdout().is_terminal();
+    if a.secrets && !show_secret {
+        log::warn("  --secrets ignored: stdout is not a terminal");
+    }
+    let view = if show_secret {
+        &cfg
+    } else {
+        &config::masked(&cfg)
+    };
+    for (k, v) in describe(view) {
+        log::info(format!("  {k:18} {v}"));
+    }
+    if config::is_world_readable(&path) {
+        log::warn(format!(
+            "  this file is readable by other users: chmod 600 '{}'",
+            path.display()
+        ));
+    }
+    Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The API retry hands NodeMaven's credentials to reqwest as a URL; a
+    /// password with `@`/`/`/`:` in it must survive that trip.
+    #[test]
+    fn the_api_proxy_url_encodes_the_credentials() {
+        let url = nm_proxy_url("user_gb", "p@ss/w:rd", "gate.nodemaven.com", 1080).unwrap();
+        assert!(url.starts_with("socks5h://user_gb:"), "{url}");
+        assert!(url.contains("gate.nodemaven.com:1080"), "{url}");
+        assert!(!url.contains("p@ss"), "password was not encoded: {url}");
+
+        let parsed = reqwest::Url::parse(&url).unwrap();
+        assert_eq!(parsed.username(), "user_gb");
+        // `Url` keeps the encoded form; the client decodes it when it dials.
+        assert_eq!(parsed.password(), Some("p%40ss%2Fw%3Ard"));
+        // And the normalizer keeps it as a remote-DNS SOCKS proxy.
+        assert_eq!(crate::net::normalize_proxy_url(&url).unwrap(), url);
+    }
+
+    #[test]
+    fn the_placeholder_relay_cannot_be_mistaken_for_a_real_one() {
+        let data = placeholder_relays();
+        let relay = &data.wireguard.relays[0];
+        assert_eq!(relay.ipv4_addr_in, "192.0.2.10"); // TEST-NET-1
+        assert!(relay.active);
+        // It still resolves through the same name lookup the real list uses.
+        let picked = pick_relay(&data, Some("Norway/Oslo"), &mut OsRng).unwrap();
+        assert_eq!(picked.hostname, "no-osl-wg-001");
+    }
+}

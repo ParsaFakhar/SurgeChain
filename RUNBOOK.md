@@ -1,0 +1,552 @@
+# SurgeChain runbook — macOS, from a cold machine to a working chain
+
+This is the order that works.︋ Everything here runs **as your own user**;︎ `sudo`
+is never needed and actively breaks the install (see §7).
+
+The chain it builds:
+
+```
+Chrome ──▶ [Surge VIF] ──▶ NodeMaven SOCKS5 (UK residential)
+                              │  underlying-proxy
+                              ▼
+                        Mullvad WireGuard ──▶ udp2tcp shim ──▶ TCP 443 ──▶ Mullvad relay
+```
+
+Chrome's traffic leaves through NodeMaven's UK residential IP;⁤ NodeMaven's own
+connection leaves through Mullvad;︂ only the shim's TCP connection to the relay
+goes out over your real ISP address.︊
+
+---
+
+## The five phases, with a checkpoint after each
+
+Run them in order. Each phase ends in something you can see; if a checkpoint
+fails, stop there - the next phase cannot fix it and its symptom will look like
+a network fault.
+
+| # | Phase | Command | Checkpoint (what must appear) |
+|---|---|---|---|
+| 1 | Build + install | `cargo build --release` then `./target/release/surgechain install` | `copied to ...`, `PATH: added ... to .../.zshrc`; after `source ~/.zshrc`, plain `surgechain --version` works |
+| 2 | Preview (writes nothing) | `surgechain setup --dry-run ...` (§3) | the profile sample on stdout; no state dir, no profile change |
+| 3 | Real setup | `surgechain setup ... --install-service` (§4) | `registered device '...' -> 10.x.x.x/32`, the relay line, profile written, **and** `shim: udp/51820 listening (surgechain pid N)` |
+| 4 | Prove the transport | `surgechain service status` then `surgechain verify` | `state = running` and the same pid in both lines; `WireGuard handshake over TCP 443`, `data plane: DNS through the tunnel answered ...` |
+| 5 | Surge + Chrome | reload `Test.conf` then activate, then `https://ipinfo.io` | UK, ISP line shows BT; then the §8 throughput/relay checks if you want them |
+
+**After any `cargo build --release`, phase 1 is the only step you need.** It is
+idempotent and never touches `state.json`, the keys or the profile.
+
+```bash
+cargo build --release && ./target/release/surgechain install
+```
+
+Why that is not paranoia: launchd runs the *path recorded in the plist*, so a
+`cargo build` on its own changes nothing it will ever execute. `install` copies
+the new build over that path, repoints the plist if it moved, restarts the job
+and prints whether udp/51820 is bound; `surgechain doctor` proves it
+byte-for-byte (BLAKE2s).
+
+**Always run the NEW binary to deploy.** A `~/bin/surgechain` left over from an
+older run cannot know flags that were added after it was built - that is how
+`doctor --fix --from` answered `error: unexpected argument '--from'` on a 2.1.4
+copy. `./target/release/surgechain ...` is always the build you just made.
+
+---
+
+## 0. Preconditions (check these first — most failures are one of them)
+
+| # | Requirement | How to check |
+|---|---|---|
+| 1 | **The Mullvad app is QUIT**, not merely disconnected | menu bar → Mullvad → Quit. Also disable *Launch at login*. |
+| 2 | Surge Mac 6.x with its helper installed | Surge → Settings → check "Enhanced Mode"/helper is enabled |
+| 3 | `surgechain` built from **this repo's Rust code** | `cargo build --release` |
+| 4 | Mullvad **account number** (16 digits) — *not* a WireGuard key | mullvad.net → Account |
+| 5 | NodeMaven **Proxy Username + Proxy Password** | dashboard → Proxy Setup (a pair *separate* from your login) |
+| 6 | The binary lives at a path you will keep | copy it to `~/bin/surgechain` (see §2) |
+| 7 | `api.mullvad.net` is reachable, **or** NodeMaven is | `curl -sS https://api.mullvad.net/app/v1/relays -o /dev/null` — if it hangs, read §10 |
+
+### The Python script is not this program
+
+`Downloads/SurgeChain/surgechain.py` is the 1.‎0.‎0 prototype.︋ It is not
+maintained and doesn't contain any of the fixes below (login folding, the
+credential preflight, the inert `--dry-run`,︃ the root guard,‍ `doctor`).‍ Its
+binary name is also why `python3 surgechain.py verify` failed from `~` in the
+field transcript. Everything here is the Rust `surgechain` binary.
+
+### Why the Mullvad app must be quit
+
+Two WireGuard clients on one Mac fight over the same thing: the default route.︆
+The Mullvad app installs its own `utun` and `0/1` + `128/1` routes and, when it
+is disconnected, its **kill switch (pf)** can drop traffic it did not create —
+including this tool's TCP connection to the relay.‌ The symptoms are exactly the
+ones in the field report: an occasional `connection reset`,‭ a tunnel that
+handshakes but moves ~0.⁡5 Mbit/s, and an upload test that reports **0 B**.﻿
+
+You can keep the app installed and keep your own account logged in;⁢ it just has
+to be **not running** whilst this chain is up.︇ Surge's VIF is the only tunnel.⁡
+
+### NodeMaven credentials are a pair of their own
+
+Dashboard → *Proxy Setup* shows **Proxy Username** and **Proxy Password**.⁯ They
+aren't your account e-mail and not your account password.‬ The user name is the
+address with `@` and `.` replaced by `_`:
+
+```
+parsafakhar2@gmail.com      →  parsafakhar2_gmail_com
+```
+
+Paste either form;⁣ the CLI folds an email automatically and prints what it utilized
+(`NodeMaven username: …`).︇ If that line doesn't start with your dashboard
+username, stop here — the gateway will answer `0x01`.⁮
+
+---
+
+## 1. Clean up any previous attempt
+
+```bash
+surgechain doctor            # read-only: lists root-owned / stale artifacts
+surgechain doctor --fix      # removes what a user may remove
+```
+
+Exit code `2` means "findings, nothing changed"; `1` means "something still
+needs sudo" and prints the exact commands (usually `sudo rm -rf
+~/.surgechain`).‬ Fix those, then run `surgechain doctor` again until it says
+`no root-owned or stale artifacts found`.︊
+
+Do this **before** `setup`: a root-owned `~/.surgechain/state.json` cannot be
+overwritten by your user,⁬ and the failure looks like a random permissions bug.︇
+
+---
+
+## 2. Put the binary somewhere stable,⁤ then build
+
+The LaunchAgent records the absolute path of the binary that installed it
+(`current_exe`).⁣ If you run `./target/release/surgechain` and later
+`cargo clean`,︋ the agent points at a file that no longer exists — `doctor`
+reports this as `runs '…', which no longer exists`.‬
+
+```bash
+cargo build --release
+mkdir -p ~/bin && cp target/release/surgechain ~/bin/
+~/bin/surgechain --version
+```
+
+Then let the binary place itself, once:
+
+```bash
+./target/release/surgechain install
+```
+
+It picks the directory the LaunchAgent already uses (so a working install is not
+churned), else a writable directory already on `PATH` (`/usr/local/bin`,
+`~/.local/bin`), else `~/bin`; adds a marked `export PATH="...:$PATH"` block to
+`~/.zshrc` (or `~/.bash_profile`) with a timestamped backup when it has to;
+repoints the LaunchAgent at the copy and makes sure the shim is serving. It
+prints `source ~/.zshrc`, after which plain `surgechain ...` works everywhere.
+
+`--dir <path>` places it elsewhere, `--no-path` skips the rc edit, `--no-service`
+leaves the agent alone, `--dry-run` prints the plan. Re-running it writes
+nothing.
+
+`surgechain doctor --fix` remains the checker for a deployment that drifted;
+`--from` defaults to the binary you are running, so `doctor --fix` alone repairs
+a plist that moved, and `doctor --fix --from <new build>` copies a specific one.​
+
+---
+
+## 3. Preview the profile (writes nothing)
+
+```bash
+~/bin/surgechain setup --dry-run \
+  --location 'UK' --isp bt \
+  --mullvad-location 'Norway/Oslo' \
+  --conf ~/Library/Application\ Support/Surge/Profiles/Test.conf
+```
+
+Prints the profile it *would* write,‬ with placeholder keys.‭ No state directory,‎
+no LaunchAgent, no probe, no file change,‍ **no network**: it does not contact
+`api.mullvad.net` (it renders a placeholder relay instead of `--relay-cache`),⁪
+and it neither asks for nor prints credentials.︊ That matters on a network that
+filters Mullvad, where the real setup can't even list relays.⁢
+
+Read two lines before going on:
+
+* `NodeMaven username: …` — must match your dashboard username.︅
+* `relay: no-osl-wg-103 (…) · Norway/Oslo` — the Mullvad exit.⁪
+
+---
+
+## 4. Real setup
+
+**Surge should not be running this profile yet.‌** Either quit Surge,︎ or switch
+to a different profile.︄ The setup probe uses the profile's own WireGuard key
+directly against the local shim;︊ if Surge is already running that key,‍ the probe
+takes over the session for a moment and Surge has to re-handshake.︈ Harmless, but
+confusing when you are watching the dashboard.⁭
+
+```bash
+~/bin/surgechain setup \
+  --mullvad-account '<16 digits>' \
+  --nm-user '<proxy username or account e-mail>' \
+  --nm-pass '<proxy password>' \
+  --location 'UK' --isp bt \
+  --mullvad-location 'Norway/Oslo' \
+  --conf ~/Library/Application\ Support/Surge/Profiles/Test.conf \
+  --install-service
+```
+
+What it does,‎ in order — each step can fail on its own and says so:
+
+1. `checking NodeMaven credentials` — a real SOCKS5 login **before** anything is
+   registered. On `0x01` it stops here: no device, no profile. `--no-proxy-check`
+   skips it.
+2. `Mullvad: registering a dedicated WireGuard device` — one of your 5 slots.︍
+3. `installing the UDP-over-TCP shim` — LaunchAgent
+   `~/Library/LaunchAgents/net.surgechain.udp2tcp.plist`.︆
+4. `verifying (before the profile is written)` — handshake + DNS through the
+   tunnel.
+5. writes the profile (merging into an existing one,‎ with a `.bak`).⁫
+
+Expected success:
+
+```
+✓ auth ok, exit 84.x.x.x - GB … BT
+✓ WireGuard handshake over TCP 443 (… ms)
+✓ data plane: DNS through the tunnel answered …
+▸ wrote …/Test.conf
+```
+
+---
+
+## 5. Bring Surge up
+
+1. Surge → **Profile** → select the profile you wrote (Surge reloads it).︋
+2. Surge → **Dashboard** → the `Mullvad` policy should show a live handshake.︃
+3. Chrome → <https://ipinfo.io> → **UK**, residential ISP (BT), not Mullvad.
+
+That's the whole chain.︇ If ipinfo shows Norway,︋ Chrome is not matching the
+`PROCESS-NAME` rule and is going out through Mullvad only.︉ If it shows your
+home ISP, Surge is not in VIF mode.⁣
+
+---
+
+## 6. Reading Surge's configuration test (it will show ❌ that do not matter)
+
+With `FINAL,Mullvad`,⁠ **every** packet goes into the tunnel — including the ones
+Surge's own check uses.⁠ So:
+
+| Check | Expected | Meaning |
+|---|---|---|
+| ❌ Ping default router timeout | normal | ICMP goes into the tunnel |
+| ❌ DNS timeout `10.64.0.1:53` | normal* | Mullvad's in-tunnel resolver, queried through the tunnel |
+| ⚠️ Direct connection failed | normal | there is no direct path by design |
+| ✅ Connect through **Mullvad** | required | the WireGuard leg works |
+| ✅ Connect through **NodeMaven-GB** | required | the whole chain works |
+| ⚠️ UDP relay NodeMaven failed | check | see below |
+
+\* If the NodeMaven *proxy handshake* times out while `Mullvad` is fine, the
+general DNS is the first suspect: `[General] dns-server = 10.64.0.1` makes all
+host-side name resolution depend on the tunnel.⁠ Experiment: change it to
+`1.1.1.1` and reload the profile.﻿ If the handshake then succeeds,⁮ keep `1.1.1.1`
+(DNS still travels inside the tunnel because the rule that matches it is
+`FINAL,Mullvad`).︋
+
+`udp-relay=true` on the NodeMaven policy asks the gateway for SOCKS5 UDP
+ASSOCIATE. If the UDP test still fails **after** the credentials are fixed,⁬ set
+`udp-relay=false` in the `[Proxy]` line: Chrome's QUIC is already handled by
+`block-quic=adaptive`,⁯ and nothing else in this chain needs UDP through
+NodeMaven.
+
+---
+
+## 7. `sudo` — why it breaks and how to undo it
+
+`sudo surgechain setup` writes as uid 0:
+
+* `~/.surgechain/` (0700, root) — your user can't write into it any more,⁮ so
+  every later `setup`/`rotate` fails;
+* `~/Library/LaunchAgents/net.surgechain.udp2tcp.plist` (root) — the *user's*
+  launchd can't read it,︆ so the shim never starts,‍ and `launchctl` reports a
+  job that is "loaded" but dead;
+* the Surge profile (root) — Surge, running as you,‪ cannot rewrite it.︃
+
+Nothing needs root here: the shim is a per-user LaunchAgent by design.⁪
+
+Current versions refuse to start as root and print this.︍ To repair an older
+mess:
+
+```bash
+surgechain doctor            # lists it
+surgechain doctor --fix      # removes the plist, a root-owned log, a root-owned state.json
+```
+
+A root-owned *directory* can't be deleted by its owner — `doctor` prints
+`sudo rm -rf ~/.surgechain` for exactly that case.‪ Run it once,‪ then
+`surgechain doctor` again.
+
+---
+
+## 8. Day-to-day
+
+```bash
+surgechain verify                    # 3 checks: handshake, DNS, NodeMaven
+surgechain rotate                    # new NodeMaven session → new residential IP
+surgechain relay --mullvad-location 'Sweden/Gothenburg'
+surgechain service status            # is the shim alive?
+surgechain show --conf-only         # rendered profile
+```
+
+`relay` restarts the shim itself after rewriting the profile — and installs
+the LaunchAgent first when one was never installed — so the new relay takes
+effect without a second command. `surgechain service restart` remains for a
+manual restart.
+
+---
+
+## 9. When it does not work
+
+Run these four and keep the output — it is what makes a report actionable:
+
+```bash
+~/bin/surgechain doctor
+~/bin/surgechain verify
+~/bin/surgechain service status
+tail -40 ~/.surgechain/bridge.log      # the shim logs every dial, drop and reconnect
+```
+
+| Symptom | Most likely cause | Do |
+|---|---|---|
+| `SOCKS5 authentication rejected (0x01)` | account e-mail/password used instead of the *Proxy* pair | §0, then `verify` |
+| `no handshake response` | shim down, or the Mullvad app is running | `service status`, quit the app |
+| handshake ok, speed ≤1 Mbit/s, upload 0 | Mullvad app still connected, or a relay whose tcp2udp is congested | quit the app, then `relay --mullvad-location 'Sweden/Gothenburg'` |
+| `TCP … failed: Connection reset` in `bridge.log` | relay closed the TCP leg (idle/NAT) | normal occasionally; if constant, try `--tcp-ports 80,443,5001` |
+| `refusing to run as root` | `sudo` | §7 |
+| `api.mullvad.net is unreachable directly` | ISP/DPI filter | §10a — setup retries through NodeMaven by itself |
+| handshake ok, but every relay/port caps at the same speed | protocol-level shaping | §10b |
+| `state dir … not writable` | root-owned state from an old `sudo` run | §7 |
+| ipinfo shows Norway | Chrome not matching `PROCESS-NAME` | check the app path in the rule |
+
+## 10. Hostile networks (Mullvad's API and endpoints filtered)
+
+Where VPN use is filtered,⁠ three different things get blocked and they need
+different answers.
+
+**a. `api.mullvad.net` is blocked.** The account API is the only thing that has
+to work at setup time.︉ `setup` now retries it **through NodeMaven**
+automatically, because NodeMaven is the one path the chain already depends on:
+
+```
+⚠ api.mullvad.net is unreachable directly: request to https://api.mullvad.net/app/v1/relays failed
+  retrying the API through NodeMaven (it sees the hostname, not the TLS contents)
+✓ api.mullvad.net reachable through NodeMaven
+```
+
+That retry uses `--nm-user`/`--nm-pass` as a SOCKS5 login,﻿ so it needs the
+credentials to be right (the preflight has already proven that).﻿ To force a
+path, or to make each command use one:
+
+```bash
+export SURGECHAIN_API_PROXY='socks5h://<proxy-user>:<proxy-pass>@gate.nodemaven.com:1080'
+# or, if Surge is already running with its HTTP proxy on:
+export SURGECHAIN_API_PROXY='http://127.0.0.1:6152'
+```
+
+Note the ordering trap: the Mullvad **app** being connected hides this problem
+(its tunnel carries the API) and *causes* the double-tunnel problem.⁫ Quit the
+app and give the API its own path instead.‍
+
+Even when every API route fails, a `setup` on a Mac that already has
+`~/.surgechain/state.json` now brings the shim up by itself before it exits
+(install if missing, bootstrap if not loaded, restart if dead). The next
+command is `surgechain verify`, not `service install`; re-running `setup`
+would only register another device.
+
+**b.︆ The relay's TCP 443 is throttled.⁯** This is the likely reason a working
+handshake still moved 0.‬5 Mbit/s with a 0-byte upload: deep packet inspection
+that lets a TCP connection open and then strangles it.‎ Try, in order:
+
+```bash
+surgechain relay --tcp-ports 80,443,5001     # rotate the port on every reconnect
+surgechain relay --mullvad-location 'Sweden/Gothenburg'
+surgechain relay --mullvad-location 'Netherlands/Amsterdam'
+```
+
+Port 80 and 5001 are the other two `udp2tcp` ports Mullvad runs;‬ 443-specific
+shaping is common,‌ whole-relay blocking is not.‌ If each combination collapses
+to the same ceiling,⁮ the shaping is on the *protocol*,⁣ not the port,‎ and this
+transport won't beat it — that's a property of the design,︉ not a bug we can
+patch.
+
+**c.‭ NodeMaven's gateway is blocked.‪** `verify` says so as
+`no answer from the gateway` (`CheckKind::Network`,︍ not `Auth`).︃ Nothing in this
+tool can route around that;︇ NodeMaven is the first hop.︈
+
+One more thing worth knowing: the shim multiplexes every WireGuard datagram
+over **one** TCP connection,﻿ so a lost segment stalls everything behind it
+(TCP head-of-line blocking).︋ Latency spikes under load are inherent to the
+technique; a VPN-grade 500 Mbit/s isn't what this design promises.︌
+
+## 11. Typing the flags once (`surgechain config`)
+
+`setup` needs the account number,‌ the NodeMaven proxy pair,︆ the residential
+location and the profile path.⁬ Retyping that line is how the `0x01` happened
+(`parsafakhar@2gmailcom` was typed instead of the dashboard's Proxy Username),⁫
+and the password ends up in `~/.zsh_history`.︆
+
+```
+surgechain config init      # asks for each value, tests the pair, saves 0600
+surgechain setup            # from then on: one line, no flags
+surgechain config show      # password masked
+surgechain config path      # ~/.surgechain/config.json
+surgechain config clear     # delete it
+```
+
+- Precedence: flag or environment variable,︍ then the file,︍ then the prompt.⁠
+- The file is `0600` inside the `0700` state dir; `doctor` warns if it is
+  readable by other users.︄ It is never part of the repository.⁭
+- `--dry-run` still prints `your_proxy_password`: a sample is what gets pasted
+  into issue reports,︍ so the real password never goes in it.‌
+- The **login** is the *Proxy Username* from dashboard.⁣nodemaven.︆com →
+  Proxy Setup. That's a pair separate from the account e-mail/password; an
+  e-mail pasted here is folded to `name_domain_com` and printed so you can
+  compare it with the dashboard.⁣
+
+### 11a. `api.mullvad.net` blocked and NodeMaven not usable yet
+
+The relay list *and* the device registration live on `api.mullvad.net`.︂ The
+automatic fallback (`setup` retries the API through NodeMaven) needs a working
+proxy pair. When both are down,⁮ the Mac you already have still has one route:
+
+1. start the Mullvad app and connect it (its tunnel reaches the API),﻿
+2. rerun `setup` with `--no-wg-check` (the app's tunnel is in the probe's way),⁬
+3. quit the app again **before** you activate the profile in Surge.‬
+
+`setup` prints these 3 steps when both routes fail,︃ and says so explicitly
+if it finds the app already running.‬
+
+### 11b.︈ On a network that filters VPNs: the order that works
+
+Measured on this machine (2026-12-24): `api.mullvad.net` **and**
+`gate.nodemaven.com` both answer only whilst the Mullvad app's own tunnel is
+up. `surgechain doctor --network` prints all three routes with the full error
+and timing of each,​ so "the API is blocked" stops being a guess.︌
+
+**Step 0 — nothing of ours may run while the app connects.⁤** This is the
+"is something in the background fighting with Mullvad?" question, and the
+answer is two things:
+
+```
+surgechain service uninstall     # the udp2tcp LaunchAgent (KeepAlive restarts it)
+```
+
+and Surge itself: an **active profile** captures all traffic - including the
+Mullvad app's - and feeds it into a WireGuard tunnel whose endpoint is the
+local shim. The app then cannot connect,︈ or connects and at once dies.⁮
+Quit Surge (menu bar → Quit) or deactivate the profile first.⁪ Nothing else in
+this project persists: no kernel extension,︈ no route, no firewall rule.⁠
+
+Then, in this order:
+
+1. Start the Mullvad app and connect with the protocol that works on that
+   network (WireGuard obfuscation / Shadowsocks / UDP-over-TCP). It may take a
+   couple of minutes;‪ let it.
+2. **Gate:** `curl -sS -m 10 https://am.i.mullvad.net/json` → JSON containing
+   `"mullvad_exit_ip": true`.​ No JSON means "not connected yet" - do not run
+   `setup` in that state,︊ it can only fail.​
+3. `surgechain setup --no-wg-check` (the app's tunnel is in the probe's way).⁬
+4. Quit the app,⁫ then `surgechain verify` **before** touching Surge: `[1/3]`
+   handshake over TCP 443 proves the shim and the relay,‭ `[2/3]` proves DNS
+   through the tunnel,⁢ `[3/3]` proves NodeMaven. A loaded LaunchAgent isn't a
+   running shim - `service status` now prints the `lsof` line that settles it.‭
+5. Only then activate the profile in Surge.‬
+5. Day to day,⁢ while the chain is up,︇ the API is reachable through Surge:
+   `surgechain rotate --api-proxy http://127.0.0.1:6152` (setup tries that
+   proxy on its own when both other routes fail).⁡
+
+### 11c. "The API is unreachable" is usually three different things
+
+Run `surgechain doctor --network` and read the top five lines before the
+routes:
+
+```
+resolvers: 10.64.0.1                       <- what macOS would ask
+DNS api.mullvad.net      fail   ... nodename nor servname provided
+DNS gate.nodemaven.com   ok     ...
+TCP 1.1.1.1:443          ok
+TCP 9.9.9.9:443          ok
+```
+
+* **Every DNS line fails,⁯ TCP lines are ok** → there is no name resolution at
+  all. With the Mullvad app switched on this is its kill switch: it points the
+  resolver at `10.64.0.1`,‪ which only answers *inside* its tunnel,︊ so a
+  half-connected app blacks out DNS.︌ Nothing in this tool can run in that
+  state - wait for the app to say **Connected** and check again.​
+* **`api.mullvad.net` alone fails to resolve** → DNS filtering of that name;︆
+  the NodeMaven route can still reach it (it resolves remotely),⁣ so let setup
+  use it or pass `--api-proxy`.⁬
+* **DNS resolves, TCP to 1.‎1.‎1.‎1 works,︍ but the direct route still fails** →
+  the block is on the API's address/port, not on DNS.﻿ Only a tunnel or a proxy
+  helps; the Mullvad app's tunnel is the one you already have.︄
+
+`setup` now refuses to start in the first case (`network preconditions`),︎ so
+the failure comes before a device slot or a profile is touched.⁡
+
+### 11d. `last exit code = 0` and `job state = exited`
+
+That is launchd telling you the bridge **ran and exited**.⁯ Until 2.︄1.︄4 it did
+exactly that: `bridge` called `Handle::wait()`,​ which stops the shim,︇ so the
+daemon bound udp/51820, logged `listening on …`,⁣ and quit. KeepAlive respawned
+it every 10 s,‭ so `service status` looked "active" while Surge and `verify` were
+refused on 51820.︍
+
+On 2.1.4+ `service status` prints the `lsof` line that settles it.‭ If it says
+NOT listening, either the binary is older than 2.⁣1.⁣4 (`surgechain --version`)
+or the plist points at an old path (`surgechain doctor`);︊ `service restart`
+re-installs nothing, so re-run `surgechain service install` after moving the
+binary.
+
+### 11e. "I rebuilt it, but nothing changed"
+
+launchd runs the absolute path recorded in the plist, and `cargo build` writes
+to `target/release`. Those are two different files. Up to 2.1.4 a rebuild
+changed nothing the agent would ever execute, and `service restart` politely
+restarted the *old* binary — the failure then looks like a network fault (a
+refused `[1/3]`, a dead handshake), because a stale shim is still a listening
+shim.
+
+From 2.2.0:
+
+```bash
+cargo build --release
+~/bin/surgechain doctor --fix --from target/release/surgechain
+```
+
+and `doctor` says which of the three cases you were in:
+
+| Output | Meaning | What `--fix` does |
+|---|---|---|
+| `the agent runs a different build than this binary` | `~/bin/surgechain` is from an older run | copies the new build over it (0755), atomically |
+| `the agent runs …, which does not exist` | the plist points at a moved/cleaned path | repoints the plist at the binary you ran |
+| `the agent still runs the Python script` | a pre-Rust plist survived | same: rewrites it for the Rust binary |
+| `pid N holds udp/51820, but the agent's pid is M` | a `bridge` from an earlier run owns the port | `SIGTERM`s it (after `ps` confirms it is a `surgechain`), restarts the agent |
+| `the LaunchAgent is not loaded` | `launchctl bootout`, reboot, or a hand-deleted plist | bootstraps the job again |
+
+`service restart` and `service start` now do the same refresh before poking
+launchd, so even the old habit (`cp` forgotten, just restart) lands on the right
+binary. `verify` also prints a warning first if it is about to talk to a shim
+built from something else.
+
+### 11f. `zsh: command not found: surgechain`
+
+The binary is in `~/bin`, and macOS does not put `~/bin` on `PATH`. Either use
+`./target/release/surgechain ...` from the repo, or let `install` fix it once:
+
+```bash
+./target/release/surgechain install
+source ~/.zshrc          # new terminals do this for you
+surgechain --version     # 2.3.0
+```
+
+It only appends a marked block (with a `.zshrc.bak-*` backup) when the directory
+is really missing from `PATH`; if a writable directory already on `PATH`
+(`/usr/local/bin`) is available it installs there and edits no dotfile.
+`surgechain doctor` names this case in its deployment section too.

@@ -1,0 +1,143 @@
+//! `setup --dry-run` must be inert: no state, no service, no probe, no profile
+//! write, and no real credentials in its output. Field report 2026-12-23: it
+//! used to do all four and left a profile with placeholder keys behind.
+
+use std::fs;
+use std::process::Command;
+
+use tempfile::TempDir;
+
+const RELAYS: &str = r#"{
+  "wireguard": {"relays": [
+    {"hostname": "no-osl-wg-001", "location": "no-osl", "active": true,
+     "weight": 100, "ipv4_addr_in": "192.0.2.10",
+     "ipv6_addr_in": "2001:db8::10", "public_key": "Zm9vYmFyYmF6cXV1eGNvcmdlZ3JhdWx0Z2FycGx5"}
+  ]},
+  "locations": {"no-osl": {"country": "Norway", "city": "Oslo", "code": "no-osl"}}
+}"#;
+
+fn run(tmp: &TempDir, conf: &std::path::Path, cache: &std::path::Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_surgechain"))
+        .arg("setup")
+        .arg("--dry-run")
+        .args(["--location", "UK", "--isp", "bt"])
+        .args(["--mullvad-location", "Norway/Oslo"])
+        .arg("--conf")
+        .arg(conf)
+        .arg("--state-dir")
+        .arg(tmp.path().join("state"))
+        .arg("--relay-cache")
+        .arg(cache)
+        .arg("--install-service")
+        .env("HOME", tmp.path())
+        // The test harness may itself run as root (containers/CI); the guard is
+        // about real desktops, where a root-owned plist breaks launchd.
+        .env("SURGECHAIN_ALLOW_ROOT", "1")
+        .output()
+        .expect("spawn surgechain")
+}
+
+#[test]
+fn dry_run_prints_a_sample_and_writes_nothing() {
+    let tmp = TempDir::new().unwrap();
+    let conf = tmp.path().join("Test.conf");
+    let original = "# hand-written profile\n[General]\nskip-proxy = 127.0.0.1\n";
+    fs::write(&conf, original).unwrap();
+    let cache = tmp.path().join("relays.json");
+    fs::write(&cache, RELAYS).unwrap();
+
+    let out = run(&tmp, &conf, &cache);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "exit {:?}\nstderr: {stderr}",
+        out.status
+    );
+
+    // The sample goes to stdout, complete enough to read.
+    for needle in [
+        "[General]",
+        "[Proxy]",
+        "[WireGuard",
+        "[Rule]",
+        "NodeMaven-GB",
+    ] {
+        assert!(stdout.contains(needle), "missing {needle} in:\n{stdout}");
+    }
+    // Placeholders only: a dry run must not mint a usable key or print creds.
+    assert!(stdout.contains("your_proxy_username"), "{stdout}");
+    assert!(
+        stdout.contains("private-key = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+        "expected the all-zero placeholder key, not a usable one:\n{stdout}"
+    );
+
+    // Nothing changed on disk.
+    assert_eq!(
+        fs::read_to_string(&conf).unwrap(),
+        original,
+        "profile rewritten"
+    );
+    assert!(!tmp.path().join("state").exists(), "state dir created");
+    assert!(
+        !tmp.path().join("Library/LaunchAgents").exists(),
+        "a LaunchAgent was installed"
+    );
+    assert_eq!(
+        fs::read_dir(tmp.path()).unwrap().count(),
+        2,
+        "extra files appeared"
+    );
+}
+
+/// No `--relay-cache`, no credentials, no prompts: a dry run must work on a
+/// network that blocks api.mullvad.net (field report 2026-12-23).
+#[test]
+fn dry_run_is_offline_without_a_relay_cache() {
+    let tmp = TempDir::new().unwrap();
+    let conf = tmp.path().join("Test.conf");
+    let out = Command::new(env!("CARGO_BIN_EXE_surgechain"))
+        .arg("setup")
+        .arg("--dry-run")
+        .args(["--location", "UK", "--isp", "bt"])
+        .arg("--conf")
+        .arg(&conf)
+        .arg("--state-dir")
+        .arg(tmp.path().join("state"))
+        .env("HOME", tmp.path())
+        .env("SURGECHAIN_ALLOW_ROOT", "1")
+        .output()
+        .expect("spawn surgechain");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "exit {:?}\nstderr: {stderr}\nstdout: {stdout}",
+        out.status
+    );
+    assert!(
+        stdout.contains("placeholder relay"),
+        "the placeholder notice is missing:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("192.0.2.10"),
+        "the sample does not use the placeholder relay:\n{stdout}"
+    );
+    assert!(!conf.exists());
+    assert!(!tmp.path().join("state").exists());
+}
+
+#[test]
+fn dry_run_needs_no_credentials_and_no_network() {
+    let tmp = TempDir::new().unwrap();
+    let conf = tmp.path().join("Test.conf");
+    let cache = tmp.path().join("relays.json");
+    fs::write(&cache, RELAYS).unwrap();
+    let out = run(&tmp, &conf, &cache);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!conf.exists(), "--conf was created by a dry run");
+}

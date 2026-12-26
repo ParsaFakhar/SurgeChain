@@ -1,0 +1,428 @@
+//! Mullvad API client integration tests against a fake local HTTP server.
+//!
+//! No live Mullvad traffic. The server serves a scripted sequence of
+//! responses (one connection per request, `Connection: close`), records every
+//! request, and exits after the script or an 8 s deadline — so a misbehaving
+//! client can never hang the suite (lesson from the Run-2 shim test hang).
+//!
+//! Regression tests are labelled with the audit IDs they pin (HANDOFF/AUDIT.md).
+
+use std::io::{ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpListener};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use surgechain::crypto::x25519::Keypair;
+use surgechain::mullvad::{register_device, Mullvad, RegisterOptions};
+
+const ACCOUNT: &str = "1234567890123456";
+const TOKEN_OK: &str = r#"{"access_token":"t","expiry":"2026-12-18T00:00:00Z"}"#;
+
+#[derive(Debug, Clone)]
+struct Recorded {
+    method: String,
+    path: String,
+    auth: Option<String>,
+    body: String,
+}
+
+struct FakeApi {
+    addr: SocketAddr,
+    recorded: Arc<Mutex<Vec<Recorded>>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+fn serve(script: Vec<(u16, String)>) -> FakeApi {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let rec = recorded.clone();
+    let handle = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        for (status, body) in script {
+            // Nonblocking accept with a deadline: never park forever in accept4.
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                        if Instant::now() >= deadline {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => return,
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut buf: Vec<u8> = Vec::new();
+            let mut tmp = [0u8; 4096];
+            let head_end = loop {
+                if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
+                    break pos + 4;
+                }
+                match stream.read(&mut tmp) {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                }
+            };
+            let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+            let content_length: usize = head
+                .lines()
+                .find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    if k.eq_ignore_ascii_case("content-length") {
+                        v.trim().parse().ok()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(0);
+            while buf.len() < head_end + content_length {
+                match stream.read(&mut tmp) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                }
+            }
+            let mut lines = head.lines();
+            let request_line = lines.next().unwrap_or("").to_string();
+            let mut parts = request_line.split(' ');
+            let method = parts.next().unwrap_or("").to_string();
+            let path = parts.next().unwrap_or("").to_string();
+            let auth = lines.find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                if k.eq_ignore_ascii_case("authorization") {
+                    Some(v.trim().to_string())
+                } else {
+                    None
+                }
+            });
+            let body_str =
+                String::from_utf8_lossy(&buf[head_end..head_end + content_length]).to_string();
+            rec.lock().unwrap().push(Recorded {
+                method,
+                path,
+                auth,
+                body: body_str,
+            });
+            let resp = format!(
+                "HTTP/1.1 {status} R\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let mut w = &stream;
+            if w.write_all(resp.as_bytes()).is_err() {
+                return;
+            }
+            let _ = stream.shutdown(std::net::Shutdown::Write);
+        }
+    });
+    FakeApi {
+        addr,
+        recorded,
+        handle: Some(handle),
+    }
+}
+
+impl FakeApi {
+    /// Join (bounded by the server deadline) and hand back the recorded traffic.
+    fn finish(mut self) -> Vec<Recorded> {
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+        Arc::try_unwrap(self.recorded)
+            .expect("server thread still holds the record")
+            .into_inner()
+            .unwrap()
+    }
+}
+
+fn client(fake: &FakeApi) -> Mullvad {
+    Mullvad::new(Some(ACCOUNT), None, Duration::from_secs(2))
+        .unwrap()
+        .with_base_url(&format!("http://{}", fake.addr))
+}
+
+fn device_json(id: &str, name: &str, created: &str) -> String {
+    format!(
+        r#"{{"id":"{id}","name":"{name}","pubkey":"cHVia2V5","hijack_dns":false,"created":"{created}","ipv4_address":"10.64.0.2/32","ipv6_address":"fc00::2/128"}}"#
+    )
+}
+
+fn devices_json(n: usize) -> String {
+    let items: Vec<String> = (0..n)
+        .map(|i| {
+            device_json(
+                &format!("d{i}"),
+                &format!("dev{i}"),
+                &format!("2026-12-{:02}T00:00:00Z", i + 1),
+            )
+        })
+        .collect();
+    format!("[{}]", items.join(","))
+}
+
+/// A15: an auth failure on `me()` must propagate, never become "no data".
+#[test]
+fn me_propagates_auth_error_a15() {
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (401, r#"{"code":"NOT_AUTHENTICATED"}"#.into()),
+    ]);
+    let mv = client(&fake);
+    let err = mv.me().unwrap_err();
+    assert_eq!(err.http_status(), Some(401));
+    assert!(!err.is_user_error());
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 2);
+    assert_eq!(rec[0].method, "POST");
+    assert_eq!(rec[0].path, "/auth/v1/token");
+    assert_eq!(rec[0].auth, None);
+    assert_eq!(rec[1].path, "/accounts/v1/accounts/me");
+    assert_eq!(rec[1].auth.as_deref(), Some("Bearer t"));
+}
+
+#[test]
+fn token_is_cached_and_sent_as_bearer() {
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (200, "[]".into()),
+        (200, "[]".into()),
+    ]);
+    // Whitespace in the account must be stripped before it goes on the wire.
+    let mv = Mullvad::new(Some(" 1234 5678 9012 3456 "), None, Duration::from_secs(2))
+        .unwrap()
+        .with_base_url(&format!("http://{}", fake.addr));
+    assert!(mv.devices().unwrap().is_empty());
+    assert!(mv.devices().unwrap().is_empty());
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 3, "token must be fetched exactly once: {rec:?}");
+    assert_eq!(rec[0].body, r#"{"account_number":"1234567890123456"}"#);
+    assert_eq!(rec[1].auth.as_deref(), Some("Bearer t"));
+    assert_eq!(rec[2].auth.as_deref(), Some("Bearer t"));
+}
+
+#[test]
+fn bad_account_gives_friendly_error() {
+    let fake = serve(vec![(400, r#"{"code":"INVALID_ACCOUNT"}"#.into())]);
+    let mv = client(&fake);
+    let err = mv.token().unwrap_err();
+    assert!(err.is_user_error());
+    assert!(err.to_string().contains("rejected"));
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 1);
+}
+
+/// A7/A8: a full account with no explicit eviction target errors out and
+/// issues NO delete and NO create.
+#[test]
+fn full_account_refuses_without_evict() {
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (200, devices_json(5)),
+        (200, r#"{"max_devices":5}"#.into()),
+    ]);
+    let mv = client(&fake);
+    let err = register_device(&mv, &RegisterOptions::default()).unwrap_err();
+    assert!(err.is_user_error());
+    let msg = err.to_string();
+    assert!(msg.contains("all 5"), "{msg}");
+    assert!(msg.contains("d0"), "must list the devices: {msg}");
+    assert!(msg.contains("--evict"), "{msg}");
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 3, "no DELETE/POST may be issued: {rec:?}");
+    assert!(rec.iter().all(|r| r.method != "DELETE"));
+    assert!(rec.iter().filter(|r| r.method == "POST").count() == 1); // token only
+}
+
+#[test]
+fn full_account_unconfirmed_evict_is_refused() {
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (200, devices_json(5)),
+        (200, r#"{"max_devices":5}"#.into()),
+    ]);
+    let mv = client(&fake);
+    let opts = RegisterOptions {
+        evict: Some("d2".into()),
+        confirmed: false,
+        ..Default::default()
+    };
+    let err = register_device(&mv, &opts).unwrap_err();
+    assert!(err.to_string().contains("without --yes"));
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 3);
+    assert!(rec.iter().all(|r| r.method != "DELETE"));
+}
+
+#[test]
+fn confirmed_evict_deletes_then_creates() {
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (200, devices_json(5)),
+        (200, r#"{"max_devices":5}"#.into()),
+        (204, String::new()),
+        (
+            200,
+            device_json("new", "surgechain", "2026-12-18T00:00:00Z"),
+        ),
+    ]);
+    let mv = client(&fake);
+    let opts = RegisterOptions {
+        evict: Some("d2".into()),
+        confirmed: true,
+        ..Default::default()
+    };
+    let reg = register_device(&mv, &opts).unwrap();
+    assert_eq!(reg.device.id, "new");
+    // The returned private key must correspond to the returned public key.
+    let kp = Keypair::from_base64(&reg.private_key).unwrap();
+    assert_eq!(kp.public_base64(), reg.public_key);
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 5);
+    assert_eq!(rec[3].method, "DELETE");
+    assert_eq!(rec[3].path, "/accounts/v1/devices/d2");
+    assert_eq!(rec[4].method, "POST");
+    assert_eq!(rec[4].path, "/accounts/v1/devices");
+    assert!(rec[4].body.contains(r#""hijack_dns":false"#));
+    assert!(rec[4].body.contains(&reg.public_key));
+}
+
+#[test]
+fn reuse_rotates_key_without_creating() {
+    let devices = format!(
+        "[{},{}]",
+        device_json("d1", "macbook", "2026-12-01T00:00:00Z"),
+        device_json("d2", "phone", "2026-12-02T00:00:00Z")
+    );
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (200, devices),
+        (200, r#"{"max_devices":5}"#.into()),
+        (200, device_json("d1", "macbook", "2026-12-01T00:00:00Z")),
+    ]);
+    let mv = client(&fake);
+    let opts = RegisterOptions {
+        reuse: Some("macbook".into()),
+        ..Default::default()
+    };
+    let reg = register_device(&mv, &opts).unwrap();
+    assert_eq!(reg.device.id, "d1");
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 4);
+    assert_eq!(rec[3].method, "PUT");
+    assert_eq!(rec[3].path, "/accounts/v1/devices/d1/pubkey");
+    assert!(rec[3].body.contains(&reg.public_key));
+    assert!(rec.iter().all(|r| r.method != "DELETE"));
+    assert!(rec.iter().filter(|r| r.method == "POST").count() == 1); // token only
+}
+
+/// A16: a 409 on create must NOT trigger a second eviction round.
+#[test]
+fn create_conflict_never_evicts_a16() {
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (200, devices_json(1)),
+        (200, r#"{"max_devices":5}"#.into()),
+        (409, r#"{"code":"MAX_DEVICES_REACHED"}"#.into()),
+    ]);
+    let mv = client(&fake);
+    let err = register_device(&mv, &RegisterOptions::default()).unwrap_err();
+    assert!(err.is_user_error());
+    assert!(err.to_string().contains("No device was deleted"));
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 4, "no extra requests after the 409: {rec:?}");
+    assert!(rec.iter().all(|r| r.method != "DELETE"));
+    assert_eq!(
+        rec.iter()
+            .filter(|r| r.method == "POST" && r.path == "/accounts/v1/devices")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn relays_needs_no_auth_and_parses() {
+    let body = r#"{
+        "bridge": {"relays": []},
+        "locations": {
+            "no-osl": {"country":"Norway","city":"Oslo"},
+            "se-got": {"country":"Sweden","city":"Gothenburg"}
+        },
+        "wireguard": {"relays": [
+            {"hostname":"no-osl-wg-001","location":"no-osl","active":true,
+             "weight":100,"ipv4_addr_in":"193.32.249.66",
+             "public_key":"ILp8+0VQ4FxDdczOKPBoCJm4H1kVhL/j0nUO9x5VhFw="},
+            {"hostname":"se-got-wg-002","location":"se-got","active":false,
+             "ipv4_addr_in":"185.213.154.66",
+             "public_key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="}
+        ]}
+    }"#;
+    let fake = serve(vec![(200, body.into())]);
+    let mv = Mullvad::new(None, None, Duration::from_secs(2))
+        .unwrap()
+        .with_base_url(&format!("http://{}", fake.addr));
+    let rl = mv.relays().unwrap();
+    assert_eq!(rl.wireguard.relays.len(), 2);
+    assert_eq!(rl.locations.len(), 2);
+    assert_eq!(rl.locations["no-osl"].city, "Oslo");
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 1);
+    assert_eq!(rec[0].path, "/app/v1/relays");
+    assert_eq!(rec[0].auth, None, "relay list must not require a token");
+}
+
+#[test]
+fn device_id_is_percent_encoded_in_path() {
+    let fake = serve(vec![(200, TOKEN_OK.into()), (204, String::new())]);
+    let mv = client(&fake);
+    mv.delete_device("a/b?c").unwrap();
+    let rec = fake.finish();
+    assert_eq!(rec[1].method, "DELETE");
+    assert_eq!(rec[1].path, "/accounts/v1/devices/a%2Fb%3Fc");
+}
+
+#[test]
+fn server_error_propagates_as_http_status() {
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (500, r#"{"code":"INTERNAL_ERROR"}"#.into()),
+    ]);
+    let mv = client(&fake);
+    let err = mv.devices().unwrap_err();
+    assert_eq!(err.http_status(), Some(500));
+    assert!(err.to_string().contains("INTERNAL_ERROR"));
+    fake.finish();
+}
+
+/// Python only raised on >= 400 and then choked on the redirect body;
+/// the port treats every non-2xx as an HTTP error and follows nothing.
+#[test]
+fn redirect_is_an_error_not_followed() {
+    let fake = serve(vec![(200, TOKEN_OK.into()), (302, String::new())]);
+    let mv = client(&fake);
+    let err = mv.devices().unwrap_err();
+    assert_eq!(err.http_status(), Some(302));
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 2, "the redirect must not be followed");
+}
+
+#[test]
+fn malformed_json_success_is_a_context_error() {
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (200, "this is not json".into()),
+    ]);
+    let mv = client(&fake);
+    let err = mv.devices().unwrap_err();
+    assert_eq!(err.http_status(), None);
+    assert!(err.to_string().contains("invalid JSON"));
+    fake.finish();
+}

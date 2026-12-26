@@ -1,0 +1,13 @@
+# SOURCES
+
+Researched once, recorded here (PROTOCOL). Older entries restored from
+`git show 9014e7c:HANDOFF/SOURCES.md` after the history squash.
+
+| URL / source | Takeaway | Date |
+|---|---|---|
+| https://github.com/nodemaven/nodemaven-rust | Official NodeMaven SDK. `login`/`password` are the **Proxy Username/Password from dashboard → Proxy Setup**, a pair separate from the account login. Parameter names are fixed: `city, country, filter, ipv4, isp, region, sid, speed, ttl, type` — **no `zip`, no `norotate`** (unknown names are answered 200 and silently dropped). `sid` cannot contain `-` (= the separator). `ttl` is case-sensitive lowercase. `407` is returned for a wrong password **and** for a value the gateway refuses. Timeouts of ~20 s are a *measured* gateway reaction, so 5 s client timeouts misreport it. | 2026-12-24 |
+| https://docs.nodemaven.com/en/articles/9979031-authentication-methods | Linked from the SDK README; describes the two auth methods (user/pass vs IP whitelist). Not fetched separately. | 2026-12-24 |
+| `man 7 tcp` (`tcp_wmem`) + `/proc/sys/net/ipv4/tcp_wmem` on the run-14/15 sandbox | Linux autotunes a TCP socket's send buffer up to `tcp_wmem[2]` (here `4096 16384 4194304` = 4 MB max). A loopback "stalled relay" test must flood MORE than that ceiling or the writer never stalls and nothing drops: the 2.4 MB flood was absorbed whole (run-14 baseline failure), 24 MB (400×60 KB) reliably stalls it. This is an environment-sensitive test, not a shim bug — the drop path is `src/tun/mod.rs` (bounded queue, drop-on-full). | 2026-12-25 |
+| https://sh.rustup.rs (rustup-init) | Toolchain install for a fresh sandbox: `sh -s -- -y --profile minimal -c clippy -c rustfmt` (one `-c` per component; `--component clippy rustfmt` is rejected). Run 15: stable 1.101.0. | 2026-12-25 |
+| `man launchctl` / `man launchd.plist` (via earlier runs, recorded in code) | `bootstrap gui/<uid>` loads a job, `bootout` unloads it (a `kill TERM` under `KeepAlive=true` is respawned — Python's "stop" never stopped); `kickstart -k` restarts. All launchctl argv is unit-tested but **probable** until run on a Mac (HANDOFF/TEST_PLAN.md A–C). | 2026-12-24 |
+| Field transcript 2026-12-24 (in HANDOFF/TASK.md) + `legacy/surgechain.py` | Mullvad runs udp2tcp on TCP 443/80/5001; the shim must own ONE TCP connection outside the VIF (`tun-excluded-routes` + IP-CIDR DIRECT rule); the Mullvad app and Surge's WireGuard cannot both hold the tunnel. `api.mullvad.net` is filtered on the field network; registration needs it, day-to-day does not. | 2026-12-24 |
