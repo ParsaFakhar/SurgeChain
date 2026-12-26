@@ -125,6 +125,20 @@ fn python_state_loads_and_round_trips() {
     assert_eq!(state::load(out.path()).unwrap(), s);
 }
 
+/// Old `state.json` files have no `dns_fallback` key: they must load (false),
+/// and the flag must survive save/load so rotate/relay keep it.
+#[test]
+fn dns_fallback_defaults_false_and_round_trips() {
+    let mut s = load_fixture();
+    assert!(!s.dns_fallback, "fixture predates the key");
+    s.dns_fallback = true;
+    let out = TempDir::new().unwrap();
+    state::save(out.path(), &s).unwrap();
+    let text = fs::read_to_string(out.path().join("state.json")).unwrap();
+    assert!(text.contains("\"dns_fallback\": true"), "{text}");
+    assert!(state::load(out.path()).unwrap().dns_fallback);
+}
+
 #[test]
 fn missing_state_points_at_setup() {
     let d = TempDir::new().unwrap();

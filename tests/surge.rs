@@ -113,6 +113,32 @@ fn new_file_renders_a_complete_profile() {
     assert!(!out.contains("DRY-RUN"));
 }
 
+/// `--dns-fallback` is opt-in and [General]-only: Surge queries all servers
+/// concurrently, so the tunnel's own DNS section must stay tunnel-only.
+#[test]
+fn dns_fallback_adds_system_only_to_general() {
+    let mut p = params();
+    p.dns_fallback = true;
+    let out = render_full(&p).unwrap();
+    let general = section_body(&out, "General");
+    assert!(general.contains("dns-server = 10.64.0.1, system"), "{general}");
+    assert_eq!(count_key(general, "dns-server"), 1);
+    let wg = section_body(&out, "WireGuard mullvad");
+    assert!(wg.contains("dns-server  = 10.64.0.1"), "{wg}");
+    assert!(!wg.contains("system"), "tunnel DNS must stay tunnel-only: {wg}");
+
+    // Default off: no ", system" anywhere, no fallback comment.
+    let out = render_full(&params()).unwrap();
+    assert!(!out.contains(", system"));
+    assert!(!out.contains("--dns-fallback"));
+
+    // A second merge with the flag on is still idempotent.
+    let once = merge_profile(&out, &p).unwrap();
+    let twice = merge_profile(&once, &p).unwrap();
+    assert_eq!(once, twice);
+    assert_eq!(count_key(&twice, "dns-server"), 2); // General + WireGuard
+}
+
 #[test]
 fn unrelated_settings_survive_byte_for_byte() {
     let p = params();
