@@ -1,37 +1,47 @@
-# STATE — Run 19
+# STATE — Run 20
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
-## Session-start audit (run 19, confirmed from git + checks)
+## Session-start audit (run 20, confirmed from git + checks)
 
-- Last `done:` was 9562969 (slice 28). Unchecked range 9562969..HEAD is
-  DOCS-ONLY: 54c59c2 (STATE slice-29 IN PROGRESS), aeeaaf0 (CHANGELOG
-  run 16–18), 8ea800f (RUNBOOK §10a/10d/11e/11g), dc5a243 (user LAST_RUN).
-  Read every diff; spot-verified the claims against code: 90 s
-  RELAY_LIST_TIMEOUT (src/mullvad/mod.rs:48) + GET-only body-timeout retry,
-  pgrep_exact "Mullvad VPN" / "mullvad-daemon" (src/commands/mod.rs:1405),
-  dns_fallback wired through cli/config/state/surge/commands + tests,
-  relays.json cache (src/relay.rs). No code changed since slice 28.
-- Checks (fresh rustup stable 1.101.0 + clippy + rustfmt): build OK;
-  247 tests passed / 0 failed; clippy -D warnings clean; cargo fmt --check
-  clean. Nothing in code to repair.
-- HALF-FINISHED found: the previous session's chat claimed TEST_PLAN.md was
-  edited (run-18 header + macOS steps F–H) but it was NEVER committed — the
-  file is still at run 15 (235 tests, steps A–E) while CHANGELOG/RUNBOOK
-  already reference F–H. Repairing it is the first task of slice 29.
-- LAST_RUN.md (dc5a243) demands, same as run 18: (1) user builds on macOS,
-  NO Linux binary hand-off -> slice 29 (docs + exact commands in the reply);
-  (2) am.i.mullvad.net trouble "might be macOS DNS" = UNVERIFIED hypothesis
-  (the observed NodeMaven failure was a body-read timeout, and that route
-  resolves remotely via socks5h; only the DIRECT route and curl hints use
-  the macOS resolver) -> slice 28 done + slice 29 diagnostics/docs.
-- Confirmed root causes still stand (SOURCES.md): pgrep -f matched the root
-  Mullvad daemon that survives GUI quit (fixed slice 27, pgrep -x); relay
-  list 753 KB / 563 relays (fixed slice 26); user's cached no-osl-wg-103
-  (141.98.253.165) still active. LWO/QUIC are app-side — out of scope, our
-  shim is UDP-over-TCP.
+- Last `done:` was c819ceb (slice 29, PROJECT COMPLETE). Unchecked range
+  c819ceb..HEAD = ONLY the user's LAST_RUN update (35ca652). No code
+  changed. Baseline re-run: 247 tests / 0 failed, clippy -D warnings clean,
+  fmt clean (stable 1.101.0). Nothing to repair.
+- NEW field failure (transcript 2026-12-26T01:49:45Z, user johanvillibert):
+  direct api.mullvad.net now fails with `client error (Connect): tcp
+  connect error: Operation timed out (os error 60)` — a TCP CONNECT
+  timeout, NOT the old body-read timeout and NOT a resolution failure.
+  NodeMaven auth check passed (GB/BT exit), but the NodeMaven relay retry
+  ALSO timed out, in the SEND phase ("error sending request … operation
+  timed out"), which send_text never retries (only body-read timeouts).
+  Slice-27 daemon-only hint worked live (confirmed). state.json exists
+  (device 'better diver', no-osl-wg-103) but no relays.json cache (state
+  predates slice 26; no successful fetch since) so the cache fallback
+  could not fire. `install` twice reported "bridge did not stay up" then
+  self-healed via a second restart (possible check-too-early race).
+- Hidden assumptions found in code (read this run, all confirmed):
+  (1) net::build sets NO connect_timeout — a blackholed IP stalls ~75 s
+  until macOS kills the connect (os error 60); the 90 s relay timeout is
+  longer, so the OS error surfaces. (2) "the name resolved, so DNS is
+  fine" is FALSE — a POISONED answer also resolves; connect-timeout to the
+  resolved IP is exactly what poisoning looks like, and nothing compares
+  the system answer with a trusted resolver. (3) doctor --network never
+  TCP-probes the RESOLVED api IPs (only 1.1.1.1/9.9.9.9), so it cannot
+  separate poisoning / IP-block / SNI-filter / broken-IPv6. (4) GET retry
+  covers body-read timeouts only, not send-phase timeouts. (5) no
+  IPv4/IPv6 labeling anywhere; a broken IPv6 path gives this exact error.
+- LAST_RUN demands -> slices: "write debugs, test, confirm why this error
+  keeps happening, search online if you have to" -> 31 (research) + 32
+  (client fixes) + 33 (doctor --network deep probe); "build on macOS, no
+  binary hand-off" -> 35 (docs + commands in reply).
+- SECURITY: the new LAST_RUN transcript contains what look like REAL
+  credentials (Mullvad account + NodeMaven password), now in PUBLIC git
+  history (35ca652). The earlier "creds are mock" statement applied to the
+  previous transcript, not this one. Never copy them into agent files or
+  replies; user must rotate + purge (see Notes).
 
 ## Slices
 
@@ -67,16 +77,45 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     (b3b10ab); FINAL.md rewritten for runs 16–19. Checks green this run:
     build OK, 247/0, clippy/fmt clean; no code changed since slice 28.
     NO binary deliverable (user builds on macOS); exact commands in the
-    chat reply. PROJECT COMPLETE.
+    chat reply. PROJECT COMPLETE. (Reopened by run 20: new field failure.)
+30. DONE (run 20) — session-start audit above; baseline 247/0 + clippy/fmt
+    green; unchecked range was the user's LAST_RUN only.
+31. TODO — research (once, into SOURCES.md): api.mullvad.net A/AAAA records
+    (sandbox + DoH views); Mullvad API censorship reports (Iran/Russia/
+    China); macOS os error 60 = ETIMEDOUT, ~75 s default TCP connect
+    timeout; reqwest connect_timeout + hyper-util address iteration +
+    is_timeout semantics; Cloudflare/Google DoH JSON format. Label every
+    finding confirmed/probable/unverified.
+32. TODO — client fixes (src/net/mod.rs, src/mullvad/mod.rs): explicit
+    connect_timeout (10 s) so a blackholed IP fails fast and the next
+    address is tried; retry a GET's SEND-phase timeout once (writes never
+    retried); header-only API probe method (status + timing, no 753 KB
+    body) so doctor routes use seconds, not 90 s. Tests for each.
+33. TODO — doctor --network deep probe (src/net/health.rs,
+    src/commands/mod.rs): label every system-resolved api IP v4/v6 and TCP
+    probe EACH (5 s); trusted DoH view (via NodeMaven when creds exist,
+    else direct) and compare -> DNS-poisoning verdict; forced-IP HTTP
+    probes via reqwest .resolve (system IP vs trusted IP, IPv4-only) ->
+    separates poisoning / IP-block / SNI-filter / broken-IPv6; phase
+    classification in errors (dns/connect/tls/headers/body); actionable
+    verdict text. Unit tests for verdict logic + DoH parsing; integration
+    with local stall servers where possible.
+34. TODO (verify first) — install's post-restart "bridge did not stay up"
+    then immediate second restart (transcript): if the code checks the UDP
+    bind without waiting, add a bounded wait-for-listen (~5 s) before
+    declaring failure. Only if confirmed in src/install.rs / deploy.rs.
+35. TODO — final write-up: RUNBOOK new section (connect-timeout failure
+    mode + verdict table), TEST_PLAN step I (macOS deep probe), CHANGELOG
+    run 20, SOURCES rows, FINAL/STATE updates; exact pull/build/install/
+    run + doctor --network commands in the chat reply (credential
+    placeholders). NO binary deliverable (user builds on macOS).
 
 ## NEXT ACTION
 
-None — all slices DONE. Deliver the final chat reply: exact
-pull/build/install/run commands for macOS (credential placeholders), the
-TEST_PLAN F–H pointer for the DNS hypothesis, and the security reminder
-(rotate + purge the credentials in git history). End PROJECT COMPLETE.
-If a new session starts: re-audit per PROTOCOL; macOS-only items live in
-HANDOFF/TEST_PLAN.md A–H.
+Slice 31: research the five topics above (each once), record in
+HANDOFF/SOURCES.md with confirmed/probable/unverified labels, update STATE
+notes, commit+push. Then 32 (client fixes + tests), 33 (deep probe +
+tests), 34 (verify the install race first), 35 (docs + reply).
 
 ## How to check (fresh sandbox)
 
@@ -86,10 +125,11 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
-Run 19: all four checks green at session start on the unchecked tree
-(247 tests / 0 failed, clippy/fmt clean); the range was docs-only, no code
-repair needed. Run 18 also passed the --dns-fallback on/off dry-run smoke
-AND the config init/show/bare-setup workflow.
+Run 20: baseline re-run green at session start (247 tests / 0 failed,
+clippy/fmt clean); unchecked range was the user's LAST_RUN only, no code
+repair needed. Run 19 verified the docs-only range; run 18 passed the
+--dns-fallback on/off dry-run smoke AND the config init/show/bare-setup
+workflow.
 macOS-only behavior (launchd, pgrep against real Mullvad, Surge, live
 filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
@@ -123,7 +163,17 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
   (0644 inside the 0700 state dir), written atomically.
 - Security, still open (user action): credentials in git HISTORY of this
   PUBLIC repo (pre-squash commits). Protocol forbids history rewrite; rotate
-  + purge with git filter-repo/BFG. LAST_RUN.md's new creds are mock per user.
+  + purge with git filter-repo/BFG. The OLD transcript's creds were mock per
+  user; the NEW one (35ca652, 2026-12-26) has no such statement and the
+  values look real — treat the Mullvad account + NodeMaven password in it
+  as EXPOSED: rotate both, then purge history. Agent files/replies use
+  placeholders only.
+- Run-20 field confirmations: slice-27 daemon-only hint correct live;
+  slice-26 cache fallback could NOT fire (no relays.json on that Mac —
+  state predates the cache feature and no fetch succeeded since); the
+  NodeMaven send-phase timeout is NOT retried by the current code (slice
+  32 fixes); `cp` over the running binary killed it again (user habit —
+  RUNBOOK §11e already says use install).
 - Research recorded once in SOURCES.md: Surge DNS manual (overview +
   dns-server), Mullvad postinstall script, issue #4215, live relay-list
   measurement (753 KB, port_ranges, features).
