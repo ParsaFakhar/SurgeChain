@@ -360,6 +360,16 @@ Even when every API route fails, a `setup` on a Mac that already has
 command is `surgechain verify`, not `service install`; re-running `setup`
 would only register another device.
 
+The relay list itself is big (753 KB, 563 relays — measured), and over a
+residential SOCKS proxy that download can time out even when the small
+registration requests would succeed. From run 16 the relay-list GET gets a
+90 s timeout and one retry on a body-read timeout (writes are never retried),
+and every successful fetch is cached verbatim at `~/.surgechain/relays.json`.
+When every API route fails, `setup` and `relay` fall back to that cache (with
+a warning and its age) instead of aborting — relays change rarely. You can
+also point at a saved list yourself: `--relay-cache /path/to/relays.json`
+(works outside `--dry-run` too).
+
 **b.︆ The relay's TCP 443 is throttled.⁯** This is the likely reason a working
 handshake still moved 0.‬5 Mbit/s with a 0-byte upload: deep packet inspection
 that lets a TCP connection open and then strangles it.‎ Try, in order:
@@ -384,6 +394,14 @@ One more thing worth knowing: the shim multiplexes every WireGuard datagram
 over **one** TCP connection,﻿ so a lost segment stalls everything behind it
 (TCP head-of-line blocking).︋ Latency spikes under load are inherent to the
 technique; a VPN-grade 500 Mbit/s isn't what this design promises.︌
+
+**d. LWO / QUIC / Shadowsocks are the Mullvad *app's* obfuscation, not ours.**
+The relay list advertises `features.lwo`, `features.quic` and Shadowsocks
+ports, and the Mullvad app can use them to get its own tunnel up on a hostile
+network (step 1 of §11b). SurgeChain's shim is plain UDP-over-TCP to the
+relay's 443/80/5001 — it does not speak LWO/QUIC/Shadowsocks. Use the app's
+obfuscation to bootstrap the API path, then let the shim carry the chain; if
+the relay's TCP ports are shaped (§10b), no flag here changes that.
 
 ## 11. Typing the flags once (`surgechain config`)
 
@@ -535,6 +553,14 @@ launchd, so even the old habit (`cp` forgotten, just restart) lands on the right
 binary. `verify` also prints a warning first if it is about to talk to a shim
 built from something else.
 
+**Do not `cp` over the deployed binary while it runs.** On macOS a non-atomic
+overwrite of a running, code-signed executable invalidates its signature and
+the kernel kills it (`~/bin/surgechain --version` → `Killed: 9` in the
+2026-12-25 transcript). `install`, `doctor --fix` and `ensure` all copy
+atomically (write to a temp file, then rename), which is safe. Use
+`surgechain install` (or `doctor --fix --from target/release/surgechain`),
+never `cp target/release/surgechain ~/bin/`.
+
 ### 11f. `zsh: command not found: surgechain`
 
 The binary is in `~/bin`, and macOS does not put `~/bin` on `PATH`. Either use
@@ -550,3 +576,44 @@ It only appends a marked block (with a `.zshrc.bak-*` backup) when the directory
 is really missing from `PATH`; if a writable directory already on `PATH`
 (`/usr/local/bin`) is available it installs there and edits no dotfile.
 `surgechain doctor` names this case in its deployment section too.
+
+### 11g. `am.i.mullvad.net`, macOS DNS, and `--dns-fallback`
+
+The 2026-12-25 trouble reaching `am.i.mullvad.net` *might* be the macOS
+resolver, but that is a hypothesis, not a measured cause. What is confirmed:
+the NodeMaven API failure in that transcript was a **body-read timeout** on
+the 753 KB relay list (fixed in run 16, §10a), not DNS — and the NodeMaven
+route resolves the hostname **remotely** (`socks5h`), so macOS DNS cannot
+affect it at all. The DIRECT route and the `curl` hints *do* use the macOS
+resolver, so that is where a DNS problem would show.
+
+Diagnose on the Mac (HANDOFF/TEST_PLAN.md F):
+
+```bash
+scutil --dns                                   # what macOS would ask, in order
+dscacheutil -q host -a name api.mullvad.net    # does the name resolve at all?
+dscacheutil -q host -a name am.i.mullvad.net
+curl -sS -m 8 https://am.i.mullvad.net/json    # through whatever route is up
+```
+
+If the Mullvad app is half-connected its kill switch points the resolver at
+`10.64.0.1`, which only answers inside its tunnel (§11c) — wait for
+**Connected**. If tunnel DNS alone cannot bootstrap on your network, opt in
+to the system resolvers as a fallback:
+
+```bash
+surgechain setup --dns-fallback          # [General] dns-server = 10.64.0.1, system
+# or remember it:
+surgechain config init --dns-fallback    # a bare `setup` keeps it; --no-dns-fallback forgets
+```
+
+Trade-off (why it is opt-in): Surge queries **all** configured servers
+concurrently and the first valid answer wins, so `system` leaks the queries to
+the ISP and a poisoned NXDOMAIN could win. It only touches `[General]`; the
+`[WireGuard mullvad]` section stays tunnel-only. Default is off.
+
+DNS bootstrap order on a filtered network: the shim's own TCP dial to the
+relay uses a literal IP (no DNS); WireGuard's tunnel DNS (10.64.0.1) answers
+only once the handshake is up; `verify`/`rotate` reach the API through Surge
+or NodeMaven (remote DNS). So a name that fails before the tunnel is up is
+expected — bring the tunnel up first (§11b), then re-test.
