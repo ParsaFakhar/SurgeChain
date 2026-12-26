@@ -37,6 +37,14 @@ fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 fn serve(script: Vec<(u16, String)>) -> FakeApi {
+    serve_script(script.into_iter().map(|(s, b)| (s, b, false)).collect())
+}
+
+/// Like [`serve`], but a `stall` step promises the full body in
+/// Content-Length, sends only half of it, and then keeps the connection open
+/// until the client gives up — a body-read timeout, the field failure of
+/// 2026-12-25 (750 KB relay list over a slow residential proxy).
+fn serve_script(script: Vec<(u16, String, bool)>) -> FakeApi {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -44,7 +52,7 @@ fn serve(script: Vec<(u16, String)>) -> FakeApi {
     let rec = recorded.clone();
     let handle = std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(8);
-        for (status, body) in script {
+        for (status, body, stall) in script {
             // Nonblocking accept with a deadline: never park forever in accept4.
             let mut stream = loop {
                 match listener.accept() {
@@ -112,14 +120,32 @@ fn serve(script: Vec<(u16, String)>) -> FakeApi {
                 auth,
                 body: body_str,
             });
-            let resp = format!(
-                "HTTP/1.1 {status} R\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
+            let head = format!(
+                "HTTP/1.1 {status} R\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
             );
             let mut w = &stream;
-            if w.write_all(resp.as_bytes()).is_err() {
-                return;
+            if stall {
+                if w.write_all(head.as_bytes()).is_err() {
+                    return;
+                }
+                if w.write_all(&body.as_bytes()[..body.len() / 2]).is_err() {
+                    return;
+                }
+                let _ = w.flush();
+                // Park until the client times out and closes its side; the
+                // next accept must be ready immediately for the retry.
+                let mut sink = [0u8; 64];
+                while let Ok(n) = stream.read(&mut sink) {
+                    if n == 0 {
+                        break;
+                    }
+                }
+            } else {
+                let resp = format!("{head}{body}");
+                if w.write_all(resp.as_bytes()).is_err() {
+                    return;
+                }
             }
             let _ = stream.shutdown(std::net::Shutdown::Write);
         }
@@ -425,4 +451,65 @@ fn malformed_json_success_is_a_context_error() {
     assert_eq!(err.http_status(), None);
     assert!(err.to_string().contains("invalid JSON"));
     fake.finish();
+}
+
+/// A client with a 1 s total timeout, so the stall tests stay fast.
+fn impatient_client(fake: &FakeApi) -> Mullvad {
+    Mullvad::new(Some(ACCOUNT), None, Duration::from_secs(1))
+        .unwrap()
+        .with_base_url(&format!("http://{}", fake.addr))
+}
+
+/// Field report 2026-12-25: the relay list's headers arrived through
+/// NodeMaven but the body read timed out. A GET whose body times out is
+/// retried once; the second attempt succeeds.
+#[test]
+fn get_body_timeout_is_retried_once() {
+    let fake = serve_script(vec![
+        (200, TOKEN_OK.into(), false),
+        (200, devices_json(2), true),
+        (200, devices_json(2), false),
+    ]);
+    let mv = impatient_client(&fake);
+    let devices = mv.devices().expect("the retry must succeed");
+    assert_eq!(devices.len(), 2);
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 3, "token + stalled GET + retried GET:\n{rec:?}");
+    assert_eq!(rec[0].method, "POST");
+    assert_eq!(rec[1].method, "GET");
+    assert_eq!(rec[1].path, "/accounts/v1/devices");
+    assert_eq!(rec[2].method, "GET");
+    assert_eq!(rec[2].path, "/accounts/v1/devices");
+}
+
+/// A write is NEVER retried on a body timeout: a retried device create could
+/// register a second device when only the response was lost. Here the token
+/// POST stalls and must fail after exactly one attempt.
+#[test]
+fn post_body_timeout_is_not_retried() {
+    let fake = serve_script(vec![(200, TOKEN_OK.into(), true)]);
+    let mv = impatient_client(&fake);
+    let err = mv.token().unwrap_err();
+    assert!(err.is_network(), "{err}");
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 1, "the POST was retried:\n{rec:?}");
+    assert_eq!(rec[0].method, "POST");
+    assert_eq!(rec[0].path, "/auth/v1/token");
+}
+
+/// The cache stores exactly what the API sent, unknown fields included, so
+/// `relays_raw` must return the body verbatim (no re-serialization).
+#[test]
+fn relays_raw_returns_the_body_verbatim() {
+    let body = r#"{"wireguard":{"relays":[{"hostname":"no-osl-wg-001","location":"no-osl","active":true,"ipv4_addr_in":"192.0.2.10","public_key":"k","features":{"lwo":{}}}]},"locations":{"no-osl":{"country":"Norway","city":"Oslo"}},"future_field":42}"#;
+    let fake = serve(vec![(200, body.into())]);
+    let mv = client(&fake);
+    let raw = mv.relays_raw().unwrap();
+    assert_eq!(raw, body);
+    let parsed = surgechain::mullvad::parse_relay_list(&raw).unwrap();
+    assert_eq!(parsed.wireguard.relays.len(), 1);
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 1);
+    assert_eq!(rec[0].path, "/app/v1/relays");
+    assert!(rec[0].auth.is_none());
 }
