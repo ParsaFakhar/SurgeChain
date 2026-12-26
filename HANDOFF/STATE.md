@@ -20,11 +20,11 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
   cargo fmt --check clean. Dry-run smoke: with the flag [General] gets
   "10.64.0.1, system" and the WG section stays "10.64.0.1"; default off
   renders no ", system"; --dry-run writes no state.json. Core verified.
-- GAP (previous run flagged it, verified here): dns_fallback is NOT in the
-  saved config (src/config.rs), unlike install_service. A user who saves
-  flags via `config init` and runs bare `setup` cannot enable it
-  persistently. -> finish slice 28 with config parity (mirrors
-  install_service), then `done: slice 28`.
+- GAP (previous run flagged it, verified here): dns_fallback was NOT in the
+  saved config (src/config.rs), unlike install_service, so a user who saves
+  flags via `config init` and runs bare `setup` could not enable it
+  persistently. CLOSED this run: config parity added (mirrors
+  install_service, opt-in default OFF) -> slice 28 DONE.
 - LAST_RUN.md demands unchanged: (1) user builds on macOS, NO Linux binary
   hand-off -> slice 29 (docs + exact commands in the reply); (2) the
   am.i.mullvad.net trouble "might be macOS DNS" = UNVERIFIED hypothesis.
@@ -54,18 +54,18 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     doctor --network honest when only the daemon runs; Linux regression test
     (fake daemon in a "Mullvad VPN.app" path + fake GUI) passes. Real-Mullvad
     behavior still macOS-only (TEST_PLAN).
-28. IN PROGRESS — opt-in `--dns-fallback`. CORE DONE + VERIFIED (run 18: 245
-    tests, clippy/fmt clean, dry-run smoke): [General] dns-server becomes
+28. DONE (run 18; 247 tests green, clippy/fmt clean, dry-run + config-init
+    smoke) — opt-in `--dns-fallback`: [General] dns-server becomes
     "10.64.0.1, system" (Surge queries ALL servers concurrently, first valid
     answer wins — opt-in, not default: ISP sees the proxy hostname and a
     poisoned NXDOMAIN could win). Persisted in state.json (serde default
-    false) so rotate/relay keep it; [WireGuard mullvad] unchanged. Files:
-    src/cli.rs, src/state.rs, src/surge/mod.rs, src/commands/mod.rs,
-    tests/surge.rs, tests/state.rs.
-    REMAINING — config parity (mirrors install_service, but opt-in so default
-    OFF): Config.dns_fallback Option<bool> + ConfigInitArgs --dns-fallback /
-    --no-dns-fallback + apply_config OR-merge + describe + config_init; unit
-    tests. Files: src/config.rs, src/cli.rs, src/commands/mod.rs.
+    false) so rotate/relay keep it; [WireGuard mullvad] stays tunnel-only.
+    Config parity too (mirrors install_service, but opt-in so default OFF):
+    Config.dns_fallback Option<bool> + `config init --dns-fallback` /
+    --no-dns-fallback + apply_config OR-merge + describe; a remembered value
+    reaches a bare `setup`. Files: src/cli.rs, src/state.rs, src/config.rs,
+    src/surge/mod.rs, src/commands/mod.rs, tests/surge.rs, tests/state.rs,
+    tests/setup_dry_run.rs.
 29. TODO — final write-up: CHANGELOG run-16/17, RUNBOOK (DNS bootstrap order,
     hostile-network playbook, LWO/Shadowsocks note, use `install` not `cp`,
     macOS resolver note per LAST_RUN), TEST_PLAN macOS steps F–H (incl. DNS
@@ -76,11 +76,14 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Finish slice 28 config parity (core already verified): Config.dns_fallback
-Option<bool> (serde default, skip_serializing_if none) + ConfigInitArgs
---dns-fallback / --no-dns-fallback + apply_config OR-merge + describe +
-config_init (opt-in: default OFF, unlike install_service). Unit tests in
-config.rs. Then build/test/clippy/fmt + dry-run smoke, then `done: slice 28`.
+Slice 29 (final write-up, last slice): CHANGELOG run-16/17/18; RUNBOOK (DNS
+bootstrap order, hostile-network playbook, LWO/Shadowsocks note, use
+`install` not `cp`, macOS resolver note per LAST_RUN, --dns-fallback when to
+use); TEST_PLAN macOS steps F–H incl. DNS diagnostics (scutil --dns,
+dscacheutil -q host -a name api.mullvad.net); SOURCES.md new rows; FINAL.md
+rewrite; exact pull/build/install/run commands in the chat reply (credential
+placeholders). NO binary deliverable (user builds on macOS). End PROJECT
+COMPLETE.
 
 ## How to check (fresh sandbox)
 
@@ -90,9 +93,9 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
-Run 18: all four checks green on the unchecked slice-28 core (245 tests,
-clippy/fmt clean); no failure found at session start. Dry-run smoke of
---dns-fallback on/off passed.
+Run 18: all four checks green after slice 28 (247 tests, clippy/fmt clean);
+no failure found at session start. Dry-run smoke of --dns-fallback on/off
+AND the config init/show/bare-setup workflow passed.
 macOS-only behavior (launchd, pgrep against real Mullvad, Surge, live
 filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
