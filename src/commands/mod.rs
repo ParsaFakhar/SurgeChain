@@ -1666,7 +1666,10 @@ mod tests {
         std::fs::copy(sleep, &daemon).unwrap();
         std::fs::copy(sleep, &gui).unwrap();
 
-        let mut d = std::process::Command::new(&daemon).arg("30").spawn().unwrap();
+        let mut d = std::process::Command::new(&daemon)
+            .arg("30")
+            .spawn()
+            .unwrap();
         std::thread::sleep(Duration::from_millis(200));
         assert!(mullvad_daemon_running(), "the fake daemon must be visible");
         assert!(
