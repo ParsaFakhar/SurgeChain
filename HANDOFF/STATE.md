@@ -1,8 +1,24 @@
-# STATE — Run 20
+# STATE — Run 21
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
+
+## Session-start audit (run 21, confirmed from git + checks)
+
+- Last `done:` was bd60931 (slice 31). Unchecked range bd60931..HEAD = ONLY
+  7c32233, whose diff is a single STATE.md line marking slice 32 IN PROGRESS.
+  The wip MESSAGE names code (connect_timeout, send-phase retry, Range probe,
+  doctor routes, tests/mullvad.rs harness) but NO code was written — git is
+  the evidence. Slice 32 is declared-but-unimplemented; implementing this run.
+- Nothing outside HANDOFF/ changed → nothing to repair. Baseline re-run green:
+  247 tests / 0 failed, clippy -D warnings clean, fmt clean (stable 1.101.0).
+- Slice 34 root cause CONFIRMED in code: service.rs `report_shim` sleeps a
+  fixed 700 ms then checks `shim_listening` ONCE → check-too-early race matches
+  the transcript ("did not stay up" then a second restart succeeds). Fix =
+  bounded poll (~5 s) before declaring failure.
+- Toolchain note: reqwest is the BLOCKING client (Cargo.toml features
+  "blocking"); connect_timeout/timeout are blocking ClientBuilder methods.
 
 ## Session-start audit (run 20, confirmed from git + checks)
 
@@ -90,11 +106,13 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     skips them), connect_timeout exists and hyper-util divides it by the
     address count; DoH JSON format confirmed live. Which mechanism hits
     the user's Mac stays UNVERIFIED until the deep probe (33) runs there.
-32. IN PROGRESS (files: src/net/mod.rs, src/mullvad/mod.rs, tests/) — client fixes: explicit
+32. IN PROGRESS (run 21; files: src/net/mod.rs, src/mullvad/mod.rs,
+    src/commands/mod.rs, tests/mullvad.rs) — client fixes: explicit
     connect_timeout (10 s) so a blackholed IP fails fast and the next
     address is tried; retry a GET's SEND-phase timeout once (writes never
-    retried); header-only API probe method (status + timing, no 753 KB
+    retried); header-only/Range API probe method (status + timing, no 753 KB
     body) so doctor routes use seconds, not 90 s. Tests for each.
+    NOTE: declared in 7c32233 but no code existed; implementing now.
 33. TODO — doctor --network deep probe (src/net/health.rs,
     src/commands/mod.rs): label every system-resolved api IP v4/v6 and TCP
     probe EACH (5 s); trusted DoH view (via NodeMaven when creds exist,
@@ -116,10 +134,11 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 32 (client fixes + tests): net::build connect_timeout(10 s);
+Implement slice 32 (client fixes + tests): net::build connect_timeout(10 s);
 send_text retries a GET's SEND-phase timeout once (writes never);
-header-only/Range API probe method for doctor routes. Then 33 (deep
-probe + tests), 34 (verify the install race first), 35 (docs + reply).
+header-only/Range API probe method + doctor --network routes use it. Then 33
+(deep probe + tests), 34 (report_shim bounded poll — race confirmed), 35
+(docs + reply).
 
 ## How to check (fresh sandbox)
 
@@ -129,11 +148,11 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
-Run 20: baseline re-run green at session start (247 tests / 0 failed,
-clippy/fmt clean); unchecked range was the user's LAST_RUN only, no code
-repair needed. Run 19 verified the docs-only range; run 18 passed the
---dns-fallback on/off dry-run smoke AND the config init/show/bare-setup
-workflow.
+Run 21: baseline re-run green at session start (247 tests / 0 failed,
+clippy/fmt clean, stable 1.101.0); unchecked range was a STATE-only slice-32
+declaration (no code), nothing to repair. Run 20 re-ran the baseline green;
+run 19 verified the docs-only range; run 18 passed the --dns-fallback on/off
+dry-run smoke AND the config init/show/bare-setup workflow.
 macOS-only behavior (launchd, pgrep against real Mullvad, Surge, live
 filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
