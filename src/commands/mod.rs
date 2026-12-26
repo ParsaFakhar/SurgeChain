@@ -1258,7 +1258,9 @@ fn api_relays(
     // Hostile network: every API call fails, and the chain cannot be built
     // without relays. NodeMaven is the one path this tool already trusts, so
     // try it once, automatically.
-    log::warn(format!("  api.mullvad.net is unreachable directly: {direct_err}"));
+    log::warn(format!(
+        "  api.mullvad.net is unreachable directly: {direct_err}"
+    ));
     let Some(proxy) = nm_proxy else {
         return relay_cache_or_err(dir, account, None, direct_err);
     };
@@ -1291,7 +1293,9 @@ fn api_relays(
             ),
         );
     };
-    log::info(format!("  Surge's HTTP proxy answers on {sproxy} - trying it"));
+    log::info(format!(
+        "  Surge's HTTP proxy answers on {sproxy} - trying it"
+    ));
     let mv3 = Mullvad::new(account, Some(&sproxy), Duration::from_secs(20))?;
     match mv3.relays_raw() {
         Ok(raw) => {

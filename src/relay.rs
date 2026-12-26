@@ -477,7 +477,10 @@ mod tests {
         let dir = tmp.path().join("state");
         save_cache(&dir, CACHE_JSON).unwrap();
         // Verbatim: unknown fields survive for a later parser version.
-        assert_eq!(std::fs::read_to_string(cache_path(&dir)).unwrap(), CACHE_JSON);
+        assert_eq!(
+            std::fs::read_to_string(cache_path(&dir)).unwrap(),
+            CACHE_JSON
+        );
         let (list, age) = load_cache(&dir).unwrap();
         assert_eq!(list.wireguard.relays.len(), 1);
         assert_eq!(list.wireguard.relays[0].hostname, "no-osl-wg-001");
