@@ -121,11 +121,17 @@ fn dns_fallback_adds_system_only_to_general() {
     p.dns_fallback = true;
     let out = render_full(&p).unwrap();
     let general = section_body(&out, "General");
-    assert!(general.contains("dns-server = 10.64.0.1, system"), "{general}");
+    assert!(
+        general.contains("dns-server = 10.64.0.1, system"),
+        "{general}"
+    );
     assert_eq!(count_key(general, "dns-server"), 1);
     let wg = section_body(&out, "WireGuard mullvad");
     assert!(wg.contains("dns-server  = 10.64.0.1"), "{wg}");
-    assert!(!wg.contains("system"), "tunnel DNS must stay tunnel-only: {wg}");
+    assert!(
+        !wg.contains("system"),
+        "tunnel DNS must stay tunnel-only: {wg}"
+    );
 
     // Default off: no ", system" anywhere, no fallback comment.
     let out = render_full(&params()).unwrap();
