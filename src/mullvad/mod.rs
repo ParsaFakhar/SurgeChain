@@ -153,6 +153,22 @@ pub struct Location {
     pub city: String,
 }
 
+/// Result of the cheap header-only API probe ([`Mullvad::probe_api`]): enough
+/// for `doctor --network` to time each route in seconds without downloading
+/// the 753 KB relay list.
+#[derive(Debug, Clone)]
+pub struct ApiProbe {
+    /// HTTP status (206 when the API honors Range, 200 when it ignores it).
+    pub status: u16,
+    /// Wall time for the whole probe (connect + TLS + headers + tiny body).
+    pub elapsed: Duration,
+    /// True when the server answered 206 Partial Content — Range honored, so
+    /// ~1 byte came back instead of the full relay list.
+    pub range_honored: bool,
+    /// Bytes actually received (1 when Range is honored).
+    pub body_bytes: usize,
+}
+
 // ── Client ──────────────────────────────────────────────────────────────────
 
 pub struct Mullvad {
@@ -233,9 +249,12 @@ impl Mullvad {
     ///
     /// Retry policy: one retry for a fast connect failure (reset / DNS /
     /// refused — often intermittent on a network that filters VPN endpoints),
+    /// one retry when a GET's SEND phase times out (a blackholed connect, or
+    /// response headers that never arrive — the 2026-12-26 NodeMaven failure),
     /// and one retry when a GET's body read times out (the 750 KB relay list
-    /// over a slow proxy). Writes are NEVER retried: a retried device create
-    /// could register a second device when only the response was lost.
+    /// over a slow proxy). Writes are NEVER retried on a timeout: a retried
+    /// device create could register a second device when only the response
+    /// was lost.
     fn send_text(
         &self,
         method: reqwest::Method,
@@ -261,7 +280,17 @@ impl Mullvad {
             }
             let resp = match req.send() {
                 Ok(resp) => resp,
+                // Fast connect failure (reset / refused / DNS): the request
+                // never went out, so a retry is safe for any method.
                 Err(e) if attempt < 2 && !e.is_timeout() && e.is_connect() => {
+                    std::thread::sleep(Duration::from_millis(400));
+                    continue;
+                }
+                // GET send-phase timeout (blackholed connect, or headers that
+                // never arrived): GET is idempotent, retry once. A write is
+                // never retried on a timeout — it may have been processed.
+                Err(e) if attempt < 2 && is_get && e.is_timeout() => {
+                    log::warn(format!("sending {url} timed out; retrying once"));
                     std::thread::sleep(Duration::from_millis(400));
                     continue;
                 }
@@ -407,6 +436,36 @@ impl Mullvad {
     /// GET /app/v1/relays, parsed.
     pub fn relays(&self) -> Result<RelayList> {
         parse_relay_list(&self.relays_raw()?)
+    }
+
+    /// Cheap reachability probe for `doctor --network`: GET /app/v1/relays
+    /// with `Range: bytes=0-0` so the API answers 206 + 1 byte instead of the
+    /// 753 KB body (confirmed live 2026-12-26, HANDOFF/SOURCES.md). Reports
+    /// status + timing in seconds, not the 90 s a full relay download can
+    /// take. No retry and no auth: doctor wants the honest single-attempt
+    /// behaviour of each route. A non-2xx status is reported, not an error —
+    /// a 403 block page still proves TCP+TLS+HTTP worked; only a transport
+    /// failure is an error.
+    pub fn probe_api(&self) -> Result<ApiProbe> {
+        let url = format!("{}/app/v1/relays", self.base);
+        let started = std::time::Instant::now();
+        let resp = self
+            .client
+            .get(&url)
+            .header(reqwest::header::RANGE, "bytes=0-0")
+            .send()
+            .map_err(|e| Error::with_source(format!("probe {url} failed"), e))?;
+        let status = resp.status();
+        let range_honored = status == reqwest::StatusCode::PARTIAL_CONTENT;
+        let body = resp
+            .bytes()
+            .map_err(|e| Error::with_source(format!("probe {url} body failed"), e))?;
+        Ok(ApiProbe {
+            status: status.as_u16(),
+            elapsed: started.elapsed(),
+            range_honored,
+            body_bytes: body.len(),
+        })
     }
 }
 
