@@ -52,6 +52,9 @@ pub struct ProfileParams {
     pub wg_self_ip: String,
     pub wg_self_ip_v6: String,
     pub wg_dns: String,
+    /// Opt-in `--dns-fallback`: [General] dns-server gets ", system" (the
+    /// [WireGuard] section's dns-server stays tunnel-only).
+    pub dns_fallback: bool,
     pub wg_mtu: u16,
     pub wg_device_id: String,
     pub bridge_listen_host: String,
@@ -77,6 +80,7 @@ impl Default for ProfileParams {
             wg_self_ip: String::new(),
             wg_self_ip_v6: String::new(),
             wg_dns: WG_DNS.to_string(),
+            dns_fallback: false,
             wg_mtu: 1280,
             wg_device_id: String::new(),
             bridge_listen_host: "127.0.0.1".to_string(),
@@ -186,9 +190,25 @@ fn general_block(p: &ProfileParams, include_routes: bool) -> Vec<String> {
     let mut v = vec![
         "# NOTE: Surge Mac 6.13.0 removed `loglevel` from profiles — it is ignored and\n".into(),
         "# dropped on save. Set it in More → Settings → Diagnostic Settings instead.\n".into(),
-        format!("dns-server = {}\n", p.wg_dns),
-        "ipv6 = false\n".into(),
     ];
+    if p.dns_fallback {
+        v.push(
+            "# --dns-fallback: the system resolvers answer CONCURRENTLY with the tunnel\n".into(),
+        );
+        v.push(
+            "# DNS and the first valid answer wins — the ISP sees the queries, and a\n".into(),
+        );
+        v.push(
+            "# poisoned answer could win. Opt-in, for networks where tunnel DNS alone\n".into(),
+        );
+        v.push("# cannot bootstrap.\n".into());
+    }
+    v.push(format!(
+        "dns-server = {}{}\n",
+        p.wg_dns,
+        if p.dns_fallback { ", system" } else { "" }
+    ));
+    v.push("ipv6 = false\n".into());
     if include_routes {
         v.push(
             "# Keep the shim's own TCP socket out of the VIF, otherwise it loops forever.\n".into(),

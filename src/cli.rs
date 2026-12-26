@@ -180,6 +180,11 @@ pub struct SetupArgs {
     /// Local relays JSON (for --dry-run/offline)
     #[arg(long)]
     pub relay_cache: Option<String>,
+    /// Append the system DNS servers to [General] dns-server (opt-in: Surge
+    /// queries all servers concurrently and the first valid answer wins, so
+    /// the ISP sees the queries and a poisoned answer could win)
+    #[arg(long)]
+    pub dns_fallback: bool,
 }
 
 #[derive(Args)]

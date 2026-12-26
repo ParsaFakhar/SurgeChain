@@ -111,6 +111,10 @@ pub struct State {
     pub nodemaven: NodeMavenState,
     pub process_rule: Option<String>,
     pub conf_path: Option<String>,
+    /// `setup --dns-fallback`: [General] dns-server gets ", system" appended.
+    /// Opt-in; rotate/relay keep it. Absent in older files -> false.
+    #[serde(default)]
+    pub dns_fallback: bool,
 }
 
 impl std::fmt::Debug for State {
@@ -128,6 +132,7 @@ impl std::fmt::Debug for State {
             .field("nodemaven", &self.nodemaven)
             .field("process_rule", &self.process_rule)
             .field("conf_path", &self.conf_path)
+            .field("dns_fallback", &self.dns_fallback)
             .finish()
     }
 }

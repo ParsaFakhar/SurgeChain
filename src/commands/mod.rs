@@ -140,6 +140,7 @@ fn params_from_state(s: &State) -> ProfileParams {
         wg_self_ip: s.wireguard.self_ip.clone(),
         wg_self_ip_v6: s.wireguard.self_ip_v6.clone(),
         wg_dns: s.wireguard.dns.clone(),
+        dns_fallback: s.dns_fallback,
         wg_mtu: s.wireguard.mtu,
         wg_device_id: s.wireguard.device_id.clone().unwrap_or_default(),
         bridge_listen_host: s.bridge.listen_host.clone(),
@@ -636,6 +637,7 @@ fn setup(mut a: SetupArgs) -> Result<i32> {
         },
         process_rule: a.process_rule.clone(),
         conf_path,
+        dns_fallback: a.dns_fallback,
     };
     if a.dry_run {
         // Nothing is saved, installed, probed or written: `--dry-run` used to
