@@ -40,6 +40,13 @@ use crate::{log, Error, Result, MULLVAD_API};
 /// no usable limit field — never when the request itself failed (A15).
 pub const MAX_DEVICES_FALLBACK: u32 = 5;
 
+/// `/app/v1/relays` is ~750 KB (563 relays, measured 2026-12-26). Over a
+/// residential SOCKS proxy the body alone can outlast the 30 s client
+/// timeout: field report 2026-12-25 got the headers, then "error decoding
+/// response body: operation timed out". Per-request override for that one
+/// GET; small auth/device requests keep the client default.
+pub const RELAY_LIST_TIMEOUT: Duration = Duration::from_secs(90);
+
 // ── Response models ─────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Deserialize)]
@@ -212,21 +219,48 @@ impl Mullvad {
         body: Option<serde_json::Value>,
     ) -> Result<serde_json::Value> {
         let url = format!("{}{}", self.base, path);
-        // One retry for a fast transport failure (reset / DNS / refused): on a
-        // network that filters VPN endpoints those are often intermittent. A
-        // timeout is not retried - it already cost the caller 30 s.
+        let text = self.send_text(method, path, auth, body, None)?;
+        if text.trim().is_empty() {
+            return Ok(serde_json::Value::Null);
+        }
+        serde_json::from_str(&text)
+            .map_err(|e| Error::with_source(format!("invalid JSON from {url}"), e))
+    }
+
+    /// Transport + status check, returning the body verbatim (the relay cache
+    /// stores exactly what the API sent). `timeout` overrides the client
+    /// default for this one request.
+    ///
+    /// Retry policy: one retry for a fast connect failure (reset / DNS /
+    /// refused — often intermittent on a network that filters VPN endpoints),
+    /// and one retry when a GET's body read times out (the 750 KB relay list
+    /// over a slow proxy). Writes are NEVER retried: a retried device create
+    /// could register a second device when only the response was lost.
+    fn send_text(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        auth: bool,
+        body: Option<serde_json::Value>,
+        timeout: Option<Duration>,
+    ) -> Result<String> {
+        let url = format!("{}{}", self.base, path);
+        let is_get = method == reqwest::Method::GET;
         let mut attempt = 0;
-        let resp = loop {
+        loop {
             attempt += 1;
             let mut req = self.client.request(method.clone(), &url);
+            if let Some(t) = timeout {
+                req = req.timeout(t);
+            }
             if auth {
                 req = req.bearer_auth(self.token()?);
             }
             if let Some(b) = &body {
                 req = req.json(b);
             }
-            match req.send() {
-                Ok(resp) => break resp,
+            let resp = match req.send() {
+                Ok(resp) => resp,
                 Err(e) if attempt < 2 && !e.is_timeout() && e.is_connect() => {
                     std::thread::sleep(Duration::from_millis(400));
                     continue;
@@ -234,24 +268,31 @@ impl Mullvad {
                 Err(e) => {
                     return Err(Error::with_source(format!("request to {url} failed"), e));
                 }
+            };
+            let status = resp.status();
+            let text = match resp.text() {
+                Ok(text) => text,
+                Err(e) if attempt < 2 && is_get && e.is_timeout() => {
+                    log::warn(format!("reading {url} timed out; retrying once"));
+                    std::thread::sleep(Duration::from_millis(400));
+                    continue;
+                }
+                Err(e) => {
+                    return Err(Error::with_source(
+                        format!("reading response from {url} failed"),
+                        e,
+                    ));
+                }
+            };
+            if !status.is_success() {
+                return Err(Error::Http {
+                    status: status.as_u16(),
+                    url,
+                    body: text,
+                });
             }
-        };
-        let status = resp.status();
-        let text = resp
-            .text()
-            .map_err(|e| Error::with_source(format!("reading response from {url} failed"), e))?;
-        if !status.is_success() {
-            return Err(Error::Http {
-                status: status.as_u16(),
-                url,
-                body: text,
-            });
+            return Ok(text);
         }
-        if text.trim().is_empty() {
-            return Ok(serde_json::Value::Null);
-        }
-        serde_json::from_str(&text)
-            .map_err(|e| Error::with_source(format!("invalid JSON from {url}"), e))
     }
 
     /// POST /auth/v1/token, cached. 400/401/403 become a friendly user error.
@@ -350,11 +391,29 @@ impl Mullvad {
         Ok(serde_json::from_value(v)?)
     }
 
-    /// GET /app/v1/relays — no authentication required.
-    pub fn relays(&self) -> Result<RelayList> {
-        let v = self.send(reqwest::Method::GET, "/app/v1/relays", false, None)?;
-        Ok(serde_json::from_value(v)?)
+    /// GET /app/v1/relays — no authentication required. Returns the body
+    /// verbatim so callers can cache exactly what the API sent (unknown
+    /// fields included) and parse it themselves.
+    pub fn relays_raw(&self) -> Result<String> {
+        self.send_text(
+            reqwest::Method::GET,
+            "/app/v1/relays",
+            false,
+            None,
+            Some(RELAY_LIST_TIMEOUT),
+        )
     }
+
+    /// GET /app/v1/relays, parsed.
+    pub fn relays(&self) -> Result<RelayList> {
+        parse_relay_list(&self.relays_raw()?)
+    }
+}
+
+/// Parse a relay list (live response or cached JSON). Unknown fields are
+/// ignored, so a cache written by an older API version still loads.
+pub fn parse_relay_list(text: &str) -> Result<RelayList> {
+    serde_json::from_str(text).map_err(|e| Error::with_source("invalid relay list JSON", e))
 }
 
 // ── Device management (explicit, never automatic) ───────────────────────────

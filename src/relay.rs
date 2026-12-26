@@ -17,10 +17,14 @@
 //! testable; a whitespace-only `want` is a user error (Python raised
 //! `IndexError` from `parts[0]`).
 
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
 use rand_core::RngCore;
 
-use crate::mullvad::{Relay, RelayList};
+use crate::mullvad::{parse_relay_list, Relay, RelayList};
 use crate::nodemaven::{resolve_country, slug};
+use crate::util::fs;
 use crate::{log, Error, Result};
 
 /// Pick one relay. `want`: `None`/`any`/`auto`/`*`, a hostname, a location
@@ -153,6 +157,62 @@ fn select_by_name<'a>(
         .copied()
         .filter(|r| codes.contains(&&r.location))
         .collect())
+}
+
+// ── Relay-list cache ────────────────────────────────────────────────────────
+//
+// The full /app/v1/relays response is ~750 KB and is the one API call that
+// reliably dies on a filtered network (field report 2026-12-25: body-read
+// timeout through NodeMaven). Relays change rarely, so the last good response
+// is kept verbatim in the state dir and used when every route fails — setup
+// then still reaches device registration (small requests), and `relay` can
+// switch relays with no API at all.
+
+/// `<state-dir>/relays.json` — public data, 0644 inside the 0700 state dir.
+pub fn cache_path(dir: &Path) -> PathBuf {
+    dir.join("relays.json")
+}
+
+/// Store the raw API response verbatim (unknown fields included).
+pub fn save_cache(dir: &Path, raw: &str) -> Result<()> {
+    fs::ensure_private_dir(dir)
+        .map_err(|e| Error::with_source(format!("creating {}", dir.display()), e))?;
+    fs::write_atomic(&cache_path(dir), raw.as_bytes(), fs::MODE_PUBLIC)
+}
+
+/// Parsed cache plus a human-readable age, when a usable one exists. A
+/// missing or corrupt cache is `None` — it must never break a command.
+pub fn load_cache(dir: &Path) -> Option<(RelayList, String)> {
+    let path = cache_path(dir);
+    let raw = fs::read_text(&path, 8 * 1024 * 1024).ok()?;
+    let list = parse_relay_list(&raw).ok()?;
+    let age = std::fs::metadata(&path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| SystemTime::now().duration_since(t).ok())
+        .map(format_age)
+        .unwrap_or_else(|| "unknown age".to_string());
+    Some((list, age))
+}
+
+/// An explicit `--relay-cache <path>` file (setup, dry-run or real).
+pub fn load_cache_file(path: &Path) -> Result<RelayList> {
+    let raw = fs::read_text(path, 8 * 1024 * 1024)?;
+    serde_json::from_str(&raw)
+        .map_err(|e| Error::user(format!("relay cache {}: {e}", path.display())))
+}
+
+fn format_age(d: Duration) -> String {
+    let s = d.as_secs();
+    if s < 90 {
+        "just now".to_string()
+    } else if s < 5400 {
+        format!("{} min ago", s / 60)
+    } else if s < 129_600 {
+        format!("{} h ago", s / 3600)
+    } else {
+        format!("{} d ago", s / 86400)
+    }
 }
 
 /// Weighted choice equivalent to Python `rng.choices(pool, weights, k=1)`.

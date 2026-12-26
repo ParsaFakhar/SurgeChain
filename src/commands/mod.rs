@@ -481,87 +481,34 @@ fn setup(mut a: SetupArgs) -> Result<i32> {
     let mut api: Option<Mullvad> = None;
     let relay_data = if a.dry_run {
         match &a.relay_cache {
-            Some(path) => {
-                let text = crate::util::fs::read_text(&state::expand_tilde(path), 8 * 1024 * 1024)?;
-                serde_json::from_str::<RelayList>(&text)
-                    .map_err(|e| Error::user(format!("relay cache {path}: {e}")))?
-            }
+            Some(path) => crate::relay::load_cache_file(&state::expand_tilde(path))?,
             None => {
                 log::info("  dry run: placeholder relay; api.mullvad.net is not contacted");
                 placeholder_relays()
             }
         }
+    } else if let Some(path) = &a.relay_cache {
+        // Explicit offline list: no API fetch for the relays. Device
+        // registration still needs the API (direct, or --api-proxy).
+        log::info(format!("  relays: {path} (no API fetch for the list)"));
+        api = Some(Mullvad::with_defaults(
+            account.as_deref(),
+            a.common.api_proxy.as_deref(),
+        )?);
+        crate::relay::load_cache_file(&state::expand_tilde(path))?
     } else {
-        let mv = Mullvad::with_defaults(account.as_deref(), a.common.api_proxy.as_deref())?;
-        match mv.relays() {
-            Ok(d) => {
-                api = Some(mv);
-                d
-            }
-            Err(e) if e.is_network() && a.common.api_proxy.is_none() => {
-                // Hostile network: every API call fails, and the chain cannot
-                // be built without relays. NodeMaven is the one path this tool
-                // already trusts, so try it once, automatically.
-                log::warn(format!("  api.mullvad.net is unreachable directly: {e}"));
-                log::info("  retrying the API through NodeMaven (it sees the hostname,");
-                log::info("  not the TLS contents)");
-                // The *full* username - the one the preflight just
-                // authenticated with. A bare base login is a different
-                // request and the gateway is free to refuse it.
-                let proxy = nm_proxy_url(&username, &nm_pass, &a.nm.nm_host, a.nm.nm_port)?;
-                let mv2 = Mullvad::with_defaults(account.as_deref(), Some(&proxy))?;
-                let d = match mv2.relays() {
-                    Ok(d) => {
-                        log::ok("  api.mullvad.net reachable through NodeMaven");
-                        api = Some(mv2);
-                        d
-                    }
-                    Err(e2) => {
-                        // Third route, and the only one that works while the
-                        // chain is already up: Surge's own HTTP listener
-                        // (127.0.0.1:6152) exits through Mullvad, so the API
-                        // is reachable even when the ISP filters it directly.
-                        let Some(proxy) = surge_http_proxy() else {
-                            api_path_hint();
-                            return Err(Error::with_source(
-                                "the Mullvad API is unreachable directly and through \
-                                 NodeMaven (the NodeMaven pair is checked before this \
-                                 point, so a wrong password would have stopped setup \
-                                 already). `surgechain doctor --network` shows every route",
-                                e2,
-                            ));
-                        };
-                        log::info(format!(
-                            "  Surge's HTTP proxy answers on {proxy} - trying it"
-                        ));
-                        let mv3 = Mullvad::new(
-                            account.as_deref(),
-                            Some(&proxy),
-                            Duration::from_secs(20),
-                        )?;
-                        match mv3.relays() {
-                            Ok(d) => {
-                                log::ok("  api.mullvad.net reachable through Surge's proxy");
-                                api = Some(mv3);
-                                d
-                            }
-                            Err(e3) => {
-                                api_path_hint();
-                                return Err(Error::with_source(
-                                    format!(
-                                        "the Mullvad API is unreachable on every route \
-                                         (direct, NodeMaven, Surge 6152): {e3}"
-                                    ),
-                                    e2,
-                                ));
-                            }
-                        }
-                    }
-                };
-                d
-            }
-            Err(e) => return Err(e),
-        }
+        // The *full* NodeMaven username - the one the preflight just
+        // authenticated with. A bare base login is a different request and
+        // the gateway is free to refuse it.
+        let proxy = nm_proxy_url(&username, &nm_pass, &a.nm.nm_host, a.nm.nm_port)?;
+        let (mv, d) = api_relays(
+            &dir,
+            account.as_deref(),
+            a.common.api_proxy.as_deref(),
+            Some(&proxy),
+        )?;
+        api = Some(mv);
+        d
     };
 
     if a.dry_run {
@@ -1009,8 +956,22 @@ fn rotate(a: RotateArgs) -> Result<i32> {
 fn relay(a: RelayArgs) -> Result<i32> {
     let dir = state::expand_tilde(&a.common.state_dir);
     let mut s = state::load(&dir)?;
-    let mv = Mullvad::with_defaults(s.mullvad_account.as_deref(), a.common.api_proxy.as_deref())?;
-    let data = mv.relays()?;
+    // Same routes as setup (direct → NodeMaven from state → Surge), with the
+    // cached list as the offline fallback: switching relay must not need a
+    // reachable API when the cache already knows the relays.
+    let nm_proxy = nm_proxy_url(
+        &s.nodemaven.username,
+        &s.nodemaven.password,
+        &s.nodemaven.host,
+        s.nodemaven.port,
+    )
+    .ok();
+    let (_mv, data) = api_relays(
+        &dir,
+        s.mullvad_account.as_deref(),
+        a.common.api_proxy.as_deref(),
+        nm_proxy.as_deref(),
+    )?;
     let want =
         a.wg.mullvad_location
             .clone()
@@ -1269,6 +1230,120 @@ fn describe(c: &config::Config) -> Vec<(&'static str, String)> {
         v.push(("install-service", b.to_string()));
     }
     v
+}
+
+/// Relay list + the API client that fetched it, through the first route that
+/// answers: direct → NodeMaven → Surge's HTTP listener. The raw response is
+/// cached in the state dir on success; when every route fails, the cache
+/// (relays change rarely) keeps setup/relay usable. The returned client is
+/// the one device registration should use.
+fn api_relays(
+    dir: &Path,
+    account: Option<&str>,
+    api_proxy: Option<&str>,
+    nm_proxy: Option<&str>,
+) -> Result<(Mullvad, RelayList)> {
+    let mv = Mullvad::with_defaults(account, api_proxy)?;
+    let direct_err = match mv.relays_raw() {
+        Ok(raw) => {
+            let d = mullvad::parse_relay_list(&raw)?;
+            save_relay_cache(dir, &raw);
+            return Ok((mv, d));
+        }
+        Err(e) => e,
+    };
+    if !direct_err.is_network() || api_proxy.is_some() {
+        return Err(direct_err);
+    }
+    // Hostile network: every API call fails, and the chain cannot be built
+    // without relays. NodeMaven is the one path this tool already trusts, so
+    // try it once, automatically.
+    log::warn(format!("  api.mullvad.net is unreachable directly: {direct_err}"));
+    let Some(proxy) = nm_proxy else {
+        return relay_cache_or_err(dir, account, None, direct_err);
+    };
+    log::info("  retrying the API through NodeMaven (it sees the hostname,");
+    log::info("  not the TLS contents)");
+    let mv2 = Mullvad::with_defaults(account, Some(proxy))?;
+    let e2 = match mv2.relays_raw() {
+        Ok(raw) => {
+            log::ok("  api.mullvad.net reachable through NodeMaven");
+            let d = mullvad::parse_relay_list(&raw)?;
+            save_relay_cache(dir, &raw);
+            return Ok((mv2, d));
+        }
+        Err(e) => e,
+    };
+    // Third route, and the only one that works while the chain is already up:
+    // Surge's own HTTP listener (127.0.0.1:6152) exits through Mullvad, so the
+    // API is reachable even when the ISP filters it directly.
+    let Some(sproxy) = surge_http_proxy() else {
+        return relay_cache_or_err(
+            dir,
+            account,
+            Some(proxy),
+            Error::with_source(
+                "the Mullvad API is unreachable directly and through \
+                 NodeMaven (the NodeMaven pair is checked before this \
+                 point, so a wrong password would have stopped setup \
+                 already). `surgechain doctor --network` shows every route",
+                e2,
+            ),
+        );
+    };
+    log::info(format!("  Surge's HTTP proxy answers on {sproxy} - trying it"));
+    let mv3 = Mullvad::new(account, Some(&sproxy), Duration::from_secs(20))?;
+    match mv3.relays_raw() {
+        Ok(raw) => {
+            log::ok("  api.mullvad.net reachable through Surge's proxy");
+            let d = mullvad::parse_relay_list(&raw)?;
+            save_relay_cache(dir, &raw);
+            Ok((mv3, d))
+        }
+        Err(e3) => relay_cache_or_err(
+            dir,
+            account,
+            Some(proxy),
+            Error::with_source(
+                format!(
+                    "the Mullvad API is unreachable on every route \
+                     (direct, NodeMaven, Surge 6152): {e3}"
+                ),
+                e2,
+            ),
+        ),
+    }
+}
+
+/// Last resort when every API route failed: the cached relay list. The
+/// registration client prefers the route most likely to pass small requests
+/// (NodeMaven) over the filtered direct one — the 750 KB list timing out
+/// does not mean a 1 KB auth POST will.
+fn relay_cache_or_err(
+    dir: &Path,
+    account: Option<&str>,
+    proxy: Option<&str>,
+    err: Error,
+) -> Result<(Mullvad, RelayList)> {
+    if let Some((d, age)) = crate::relay::load_cache(dir) {
+        log::warn(format!(
+            "  every API route failed; using the cached relay list ({age})"
+        ));
+        log::info(
+            "  relays change rarely; if the chosen one is dead, rerun \
+             `surgechain relay` when the API answers",
+        );
+        let mv = Mullvad::with_defaults(account, proxy)?;
+        return Ok((mv, d));
+    }
+    api_path_hint();
+    Err(err)
+}
+
+fn save_relay_cache(dir: &Path, raw: &str) {
+    if let Err(e) = crate::relay::save_cache(dir, raw) {
+        log::warn(format!("  could not cache the relay list: {e}"));
+    }
 }
 
 /// The one escape hatch this network has left: the Mullvad app the user
