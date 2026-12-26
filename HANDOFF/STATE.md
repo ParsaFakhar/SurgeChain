@@ -106,13 +106,17 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     skips them), connect_timeout exists and hyper-util divides it by the
     address count; DoH JSON format confirmed live. Which mechanism hits
     the user's Mac stays UNVERIFIED until the deep probe (33) runs there.
-32. IN PROGRESS (run 21; files: src/net/mod.rs, src/mullvad/mod.rs,
-    src/commands/mod.rs, tests/mullvad.rs) — client fixes: explicit
-    connect_timeout (10 s) so a blackholed IP fails fast and the next
-    address is tried; retry a GET's SEND-phase timeout once (writes never
-    retried); header-only/Range API probe method (status + timing, no 753 KB
-    body) so doctor routes use seconds, not 90 s. Tests for each.
-    NOTE: declared in 7c32233 but no code existed; implementing now.
+32. DONE (run 21; 255 tests green (+8), clippy/fmt clean) — client fixes:
+    net::build connect_timeout(10 s) via CONNECT_TIMEOUT (blackholed IP fails
+    fast, next address tried; behavioral blackhole test uses a 400 ms budget);
+    send_text retries a GET's SEND-phase timeout once (writes never retried on
+    timeout); Mullvad::probe_api + ApiProbe (Range: bytes=0-0 → 206 + 1 byte,
+    status/timing, no retry, non-2xx reported not errored); doctor --network
+    routes use probe_api (seconds not 90 s; 2xx=working, block page flagged).
+    Tests: net connect_timeout constant+blackhole; tests/mullvad.rs Stall::Send
+    harness + range capture, GET send-timeout retried / POST not, probe_api
+    Range/206/200/403/transport-no-retry. Files: src/net/mod.rs,
+    src/mullvad/mod.rs, src/commands/mod.rs, tests/mullvad.rs.
 33. TODO — doctor --network deep probe (src/net/health.rs,
     src/commands/mod.rs): label every system-resolved api IP v4/v6 and TCP
     probe EACH (5 s); trusted DoH view (via NodeMaven when creds exist,
@@ -134,11 +138,14 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Implement slice 32 (client fixes + tests): net::build connect_timeout(10 s);
-send_text retries a GET's SEND-phase timeout once (writes never);
-header-only/Range API probe method + doctor --network routes use it. Then 33
-(deep probe + tests), 34 (report_shim bounded poll — race confirmed), 35
-(docs + reply).
+Slice 33 (doctor --network deep probe + tests): label every system-resolved
+api IP v4/v6 and TCP-probe each (5 s); trusted DoH view (via NodeMaven when
+creds exist, else direct) compared with the system answer → DNS-poisoning
+verdict; forced-IP HTTP probes via reqwest .resolve (system IP vs trusted IP,
+IPv4-only) → separates poisoning / IP-block / SNI-filter / broken-IPv6; phase
+classification (dns/connect/tls/headers/body); actionable verdict text. Reuse
+the DoH JSON shape + reqwest semantics already in SOURCES.md (no re-research).
+Then 34 (report_shim bounded poll — race confirmed), 35 (docs + reply).
 
 ## How to check (fresh sandbox)
 
@@ -150,9 +157,10 @@ cargo build --release && cargo test --release && cargo clippy --all-targets -- -
 ```
 Run 21: baseline re-run green at session start (247 tests / 0 failed,
 clippy/fmt clean, stable 1.101.0); unchecked range was a STATE-only slice-32
-declaration (no code), nothing to repair. Run 20 re-ran the baseline green;
-run 19 verified the docs-only range; run 18 passed the --dns-fallback on/off
-dry-run smoke AND the config init/show/bare-setup workflow.
+declaration (no code), nothing to repair. Slice 32 landed: 255 tests / 0
+failed (+8), clippy/fmt clean. Run 20 re-ran the baseline green; run 19
+verified the docs-only range; run 18 passed the --dns-fallback on/off dry-run
+smoke AND the config init/show/bare-setup workflow.
 macOS-only behavior (launchd, pgrep against real Mullvad, Surge, live
 filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
