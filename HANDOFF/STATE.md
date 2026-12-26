@@ -60,30 +60,23 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     reaches a bare `setup`. Files: src/cli.rs, src/state.rs, src/config.rs,
     src/surge/mod.rs, src/commands/mod.rs, tests/surge.rs, tests/state.rs,
     tests/setup_dry_run.rs.
-29. IN PROGRESS — final write-up (last slice). CHANGELOG run-16/18 section
-    (aeeaaf0) and RUNBOOK §10a/10d/11e/11g (8ea800f) are committed and were
-    verified against code this run. REMAINING: HANDOFF/TEST_PLAN.md (run-19
-    header, 247 tests; macOS steps F–H: F DNS diagnostics scutil --dns /
-    dscacheutil -q host -a name api.mullvad.net, G --dns-fallback render +
-    persistence, H real-Mullvad GUI/daemon detection + relay-cache
-    fallback); HANDOFF/SOURCES.md new rows (dscacheutil/scutil man pages,
-    run-19 audit); HANDOFF/FINAL.md rewrite (runs 16–19); exact
-    pull/build/install/run commands in the chat reply (credential
-    placeholders; user said creds are mock). NO binary deliverable: the user
-    builds on macOS himself (LAST_RUN demand). End PROJECT COMPLETE.
+29. DONE (run 19; final write-up, last slice) — CHANGELOG run-16/18
+    (aeeaaf0) + RUNBOOK §10a/10d/11e/11g (8ea800f) verified against code;
+    TEST_PLAN run-19 header (247 tests) + macOS steps F–H (706b61f, repairs
+    the edits lost last session); SOURCES.md dscacheutil/scutil + audit rows
+    (b3b10ab); FINAL.md rewritten for runs 16–19. Checks green this run:
+    build OK, 247/0, clippy/fmt clean; no code changed since slice 28.
+    NO binary deliverable (user builds on macOS); exact commands in the
+    chat reply. PROJECT COMPLETE.
 
 ## NEXT ACTION
 
-Slice 29 remainder (newest "next:" = 8ea800f "next: TEST_PLAN"):
-1. TEST_PLAN.md — run-19 header (247 tests) + macOS steps F–H (F: DNS
-   diagnostics scutil --dns / dscacheutil -q host -a name api.mullvad.net /
-   am.i.mullvad.net; G: --dns-fallback render + config/state persistence;
-   H: real-Mullvad GUI-vs-daemon detection + relay-cache fallback).
-2. SOURCES.md — dscacheutil(1)/scutil(8) row + run-19 audit row.
-3. FINAL.md — rewrite for runs 16–19.
-4. Exact pull/build/install/run commands in the chat reply (credential
-   placeholders). NO binary deliverable (user builds on macOS). End
-   PROJECT COMPLETE.
+None — all slices DONE. Deliver the final chat reply: exact
+pull/build/install/run commands for macOS (credential placeholders), the
+TEST_PLAN F–H pointer for the DNS hypothesis, and the security reminder
+(rotate + purge the credentials in git history). End PROJECT COMPLETE.
+If a new session starts: re-audit per PROTOCOL; macOS-only items live in
+HANDOFF/TEST_PLAN.md A–H.
 
 ## How to check (fresh sandbox)
 
