@@ -178,6 +178,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `dns_fallback` is opt-in: a saved `true` must survive save/load so a
+    /// bare `setup` keeps it, and `None` must not write the key at all.
+    #[test]
+    fn dns_fallback_round_trips_and_none_is_omitted() {
+        let dir = std::env::temp_dir().join(format!(
+            "surgechain-cfg-dns-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut c = sample();
+        c.dns_fallback = Some(true);
+        save(&dir, &c).unwrap();
+        let text = std::fs::read_to_string(file(&dir)).unwrap();
+        assert!(text.contains("\"dns_fallback\": true"), "{text}");
+        assert_eq!(load(&dir).unwrap().unwrap().dns_fallback, Some(true));
+
+        // None -> the key is absent (opt-in default off, forward-compatible).
+        c.dns_fallback = None;
+        save(&dir, &c).unwrap();
+        let text = std::fs::read_to_string(file(&dir)).unwrap();
+        assert!(!text.contains("dns_fallback"), "{text}");
+        assert_eq!(load(&dir).unwrap().unwrap().dns_fallback, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn missing_file_is_none_not_an_error() {
         let dir = std::env::temp_dir().join("surgechain-cfg-does-not-exist-xyz");

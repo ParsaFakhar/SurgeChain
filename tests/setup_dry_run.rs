@@ -141,3 +141,57 @@ fn dry_run_needs_no_credentials_and_no_network() {
     );
     assert!(!conf.exists(), "--conf was created by a dry run");
 }
+
+/// Saved config is the point of `config init`: a remembered `dns_fallback`
+/// must reach a bare `setup` (no --dns-fallback on the line) through
+/// apply_config, and only [General] gets ", system". Opt-in: absent = off.
+#[test]
+fn saved_config_dns_fallback_reaches_a_bare_dry_run() {
+    let tmp = TempDir::new().unwrap();
+    let conf = tmp.path().join("Test.conf");
+    let state = tmp.path().join("state");
+    fs::create_dir_all(&state).unwrap();
+
+    let run_bare = || {
+        Command::new(env!("CARGO_BIN_EXE_surgechain"))
+            .arg("setup")
+            .arg("--dry-run")
+            .args(["--location", "UK", "--isp", "bt"])
+            .args(["--mullvad-location", "Norway/Oslo"])
+            .arg("--conf")
+            .arg(&conf)
+            .arg("--state-dir")
+            .arg(&state)
+            .env("HOME", tmp.path())
+            .env("SURGECHAIN_ALLOW_ROOT", "1")
+            .output()
+            .expect("spawn surgechain")
+    };
+
+    // Remembered true -> a bare dry run renders ", system" in [General] only.
+    fs::write(state.join("config.json"), br#"{"dns_fallback":true}"#).unwrap();
+    let out = run_bare();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("dns-server = 10.64.0.1, system"),
+        "{stdout}"
+    );
+    assert_eq!(stdout.matches(", system").count(), 1, "{stdout}");
+    assert!(!state.join("state.json").exists(), "dry run wrote state");
+
+    // Absent key -> default off, no ", system" anywhere.
+    fs::write(state.join("config.json"), br#"{"location":"UK"}"#).unwrap();
+    let out = run_bare();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!stdout.contains(", system"), "{stdout}");
+}
