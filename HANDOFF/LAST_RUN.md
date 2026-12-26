@@ -6,6 +6,8 @@ specifically [!   api.mullvad.net is unreachable directly: request to https://ap
   not the TLS contents)
 ], we have been stuck here for a couple of runs now, there might be hidden assumeption here worth examining, write debugs, test, so we can confirm why this error keeps happening, search online if you have to
 
+also note worthing no device is registered on mullvad during this terminal session below, make sure the order is right, or we are not facing issues with device registers and if 5 slots are full, the latest should automatically gets kicked out and then login with the new device.
+
 -------
 
 this is what you wrote the last couple of things during last session:
