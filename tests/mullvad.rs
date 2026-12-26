@@ -23,7 +23,22 @@ struct Recorded {
     method: String,
     path: String,
     auth: Option<String>,
+    range: Option<String>,
     body: String,
+}
+
+/// How a scripted step misbehaves, to exercise each timeout/retry arm.
+#[derive(Debug, Clone, Copy)]
+enum Stall {
+    /// Answer normally (full body).
+    None,
+    /// Promise the full body in Content-Length, send half, then park — a
+    /// body-read timeout (field report 2026-12-25).
+    Body,
+    /// Read the request but send NO response headers, then park — a
+    /// send-phase timeout (field report 2026-12-26: NodeMaven "error sending
+    /// request … operation timed out").
+    Send,
 }
 
 struct FakeApi {
@@ -37,14 +52,15 @@ fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 fn serve(script: Vec<(u16, String)>) -> FakeApi {
-    serve_script(script.into_iter().map(|(s, b)| (s, b, false)).collect())
+    serve_script(script.into_iter().map(|(s, b)| (s, b, Stall::None)).collect())
 }
 
-/// Like [`serve`], but a `stall` step promises the full body in
-/// Content-Length, sends only half of it, and then keeps the connection open
-/// until the client gives up — a body-read timeout, the field failure of
-/// 2026-12-25 (750 KB relay list over a slow residential proxy).
-fn serve_script(script: Vec<(u16, String, bool)>) -> FakeApi {
+/// Like [`serve`], but a [`Stall`] step misbehaves: `Body` promises the full
+/// body in Content-Length, sends only half, then keeps the connection open
+/// (a body-read timeout, 2026-12-25); `Send` reads the request but never
+/// answers (a send-phase timeout, 2026-12-26). Both park until the client
+/// gives up, so a misbehaving client can never hang the suite.
+fn serve_script(script: Vec<(u16, String, Stall)>) -> FakeApi {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -114,10 +130,19 @@ fn serve_script(script: Vec<(u16, String, bool)>) -> FakeApi {
             });
             let body_str =
                 String::from_utf8_lossy(&buf[head_end..head_end + content_length]).to_string();
+            let range = head.lines().find_map(|l| {
+                let (k, v) = l.split_once(':')?;
+                if k.eq_ignore_ascii_case("range") {
+                    Some(v.trim().to_string())
+                } else {
+                    None
+                }
+            });
             rec.lock().unwrap().push(Recorded {
                 method,
                 path,
                 auth,
+                range,
                 body: body_str,
             });
             let head = format!(
@@ -125,26 +150,39 @@ fn serve_script(script: Vec<(u16, String, bool)>) -> FakeApi {
                 body.len()
             );
             let mut w = &stream;
-            if stall {
-                if w.write_all(head.as_bytes()).is_err() {
-                    return;
-                }
-                if w.write_all(&body.as_bytes()[..body.len() / 2]).is_err() {
-                    return;
-                }
-                let _ = w.flush();
-                // Park until the client times out and closes its side; the
-                // next accept must be ready immediately for the retry.
-                let mut sink = [0u8; 64];
-                while let Ok(n) = stream.read(&mut sink) {
-                    if n == 0 {
-                        break;
+            match stall {
+                Stall::Send => {
+                    // No response at all: the client's send() times out waiting
+                    // for headers. Park until it closes its side; the next
+                    // accept must be ready immediately for the retry.
+                    let mut sink = [0u8; 64];
+                    while let Ok(n) = stream.read(&mut sink) {
+                        if n == 0 {
+                            break;
+                        }
                     }
                 }
-            } else {
-                let resp = format!("{head}{body}");
-                if w.write_all(resp.as_bytes()).is_err() {
-                    return;
+                Stall::Body => {
+                    if w.write_all(head.as_bytes()).is_err() {
+                        return;
+                    }
+                    if w.write_all(&body.as_bytes()[..body.len() / 2]).is_err() {
+                        return;
+                    }
+                    let _ = w.flush();
+                    // Park until the client times out and closes its side.
+                    let mut sink = [0u8; 64];
+                    while let Ok(n) = stream.read(&mut sink) {
+                        if n == 0 {
+                            break;
+                        }
+                    }
+                }
+                Stall::None => {
+                    let resp = format!("{head}{body}");
+                    if w.write_all(resp.as_bytes()).is_err() {
+                        return;
+                    }
                 }
             }
             let _ = stream.shutdown(std::net::Shutdown::Write);
@@ -466,9 +504,9 @@ fn impatient_client(fake: &FakeApi) -> Mullvad {
 #[test]
 fn get_body_timeout_is_retried_once() {
     let fake = serve_script(vec![
-        (200, TOKEN_OK.into(), false),
-        (200, devices_json(2), true),
-        (200, devices_json(2), false),
+        (200, TOKEN_OK.into(), Stall::None),
+        (200, devices_json(2), Stall::Body),
+        (200, devices_json(2), Stall::None),
     ]);
     let mv = impatient_client(&fake);
     let devices = mv.devices().expect("the retry must succeed");
@@ -487,7 +525,7 @@ fn get_body_timeout_is_retried_once() {
 /// POST stalls and must fail after exactly one attempt.
 #[test]
 fn post_body_timeout_is_not_retried() {
-    let fake = serve_script(vec![(200, TOKEN_OK.into(), true)]);
+    let fake = serve_script(vec![(200, TOKEN_OK.into(), Stall::Body)]);
     let mv = impatient_client(&fake);
     let err = mv.token().unwrap_err();
     assert!(err.is_network(), "{err}");
@@ -512,4 +550,107 @@ fn relays_raw_returns_the_body_verbatim() {
     assert_eq!(rec.len(), 1);
     assert_eq!(rec[0].path, "/app/v1/relays");
     assert!(rec[0].auth.is_none());
+}
+
+/// Field report 2026-12-26: the NodeMaven relay retry failed in the SEND
+/// phase ("error sending request … operation timed out"), which the old code
+/// never retried. A GET whose send phase times out is now retried once; the
+/// second attempt succeeds.
+#[test]
+fn get_send_timeout_is_retried_once() {
+    let fake = serve_script(vec![
+        (200, TOKEN_OK.into(), Stall::None),
+        (200, devices_json(2), Stall::Send),
+        (200, devices_json(2), Stall::None),
+    ]);
+    let mv = impatient_client(&fake);
+    let devices = mv.devices().expect("the send-phase retry must succeed");
+    assert_eq!(devices.len(), 2);
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 3, "token + stalled GET + retried GET:\n{rec:?}");
+    assert_eq!(rec[0].method, "POST");
+    assert_eq!(rec[1].method, "GET");
+    assert_eq!(rec[1].path, "/accounts/v1/devices");
+    assert_eq!(rec[2].method, "GET");
+    assert_eq!(rec[2].path, "/accounts/v1/devices");
+}
+
+/// A write is NEVER retried on a send-phase timeout: the request may have
+/// been processed and only the response lost. The token POST stalls in the
+/// send phase and must fail after exactly one attempt.
+#[test]
+fn post_send_timeout_is_not_retried() {
+    let fake = serve_script(vec![(200, TOKEN_OK.into(), Stall::Send)]);
+    let mv = impatient_client(&fake);
+    let err = mv.token().unwrap_err();
+    assert!(err.is_network(), "{err}");
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 1, "the POST was retried:\n{rec:?}");
+    assert_eq!(rec[0].method, "POST");
+    assert_eq!(rec[0].path, "/auth/v1/token");
+}
+
+/// `probe_api` sends `Range: bytes=0-0` and reports the 206 + 1 byte the API
+/// returns (no 753 KB download), with no auth and no retry.
+#[test]
+fn probe_api_sends_range_and_reports_206() {
+    let fake = serve(vec![(206, "x".into())]);
+    let mv = Mullvad::new(None, None, Duration::from_secs(2))
+        .unwrap()
+        .with_base_url(&format!("http://{}", fake.addr));
+    let p = mv.probe_api().unwrap();
+    assert_eq!(p.status, 206);
+    assert!(p.range_honored);
+    assert_eq!(p.body_bytes, 1);
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 1, "probe must not retry:\n{rec:?}");
+    assert_eq!(rec[0].method, "GET");
+    assert_eq!(rec[0].path, "/app/v1/relays");
+    assert_eq!(rec[0].range.as_deref(), Some("bytes=0-0"));
+    assert!(rec[0].auth.is_none());
+}
+
+/// When a middlebox strips Range and the API answers 200 with the full body,
+/// the probe reports `range_honored = false` and the real byte count.
+#[test]
+fn probe_api_reports_when_range_is_ignored() {
+    let body = "the full relay list would be here";
+    let fake = serve(vec![(200, body.into())]);
+    let mv = Mullvad::new(None, None, Duration::from_secs(2))
+        .unwrap()
+        .with_base_url(&format!("http://{}", fake.addr));
+    let p = mv.probe_api().unwrap();
+    assert_eq!(p.status, 200);
+    assert!(!p.range_honored);
+    assert_eq!(p.body_bytes, body.len());
+    fake.finish();
+}
+
+/// A 403 block page is still a reached API (TCP+TLS+HTTP worked): the probe
+/// reports the status rather than erroring, so doctor can flag it.
+#[test]
+fn probe_api_reports_block_page_status_without_erroring() {
+    let fake = serve(vec![(403, "blocked".into())]);
+    let mv = Mullvad::new(None, None, Duration::from_secs(2))
+        .unwrap()
+        .with_base_url(&format!("http://{}", fake.addr));
+    let p = mv.probe_api().unwrap();
+    assert_eq!(p.status, 403);
+    assert!(!p.range_honored);
+    fake.finish();
+}
+
+/// A transport failure (here a send-phase stall) IS an error, and the probe
+/// does not retry — doctor wants the honest single-attempt behaviour.
+#[test]
+fn probe_api_transport_failure_is_an_error_without_retry() {
+    let fake = serve_script(vec![(200, "x".into(), Stall::Send)]);
+    let mv = Mullvad::new(None, None, Duration::from_secs(1))
+        .unwrap()
+        .with_base_url(&format!("http://{}", fake.addr));
+    let err = mv.probe_api().unwrap_err();
+    assert!(err.is_network(), "{err}");
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 1, "probe must not retry:\n{rec:?}");
+    assert_eq!(rec[0].path, "/app/v1/relays");
 }
