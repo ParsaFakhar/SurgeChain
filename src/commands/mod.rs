@@ -788,7 +788,9 @@ fn api_paths(dir: &std::path::Path, api_proxy: Option<&str>, account: Option<&st
     log::info(format!(
         "  Mullvad app: {}",
         if mullvad_app_running() {
-            "process running (that is not the same as connected - see DNS above)"
+            "GUI running (that is not the same as connected - see DNS above)"
+        } else if mullvad_daemon_running() {
+            "GUI not running (only the background daemon - normal after quitting)"
         } else {
             "not running"
         }
@@ -1360,6 +1362,10 @@ fn api_path_hint() {
         log::info("  it: it is either not connected yet, or this network blocks its default");
         log::info("  protocol too. Connect it (WireGuard-over-TCP / obfuscation, whichever");
         log::info("  works there) and confirm with `curl -sS -m 8 https://am.i.mullvad.net/json`.");
+    } else if mullvad_daemon_running() {
+        log::info("  the Mullvad app itself is NOT running - only its background daemon");
+        log::info("  is (it survives quitting the app and does not mean a tunnel is up).");
+        log::info("  Start the app and connect it:");
     } else {
         log::info("  no API path from this network. The Mullvad app already on this Mac");
         log::info("  reaches api.mullvad.net through its own tunnel:");
@@ -1383,9 +1389,25 @@ fn surge_http_proxy() -> Option<String> {
         .map(|_| format!("http://{ADDR}"))
 }
 
+/// The GUI only. Mullvad's root LaunchDaemon survives quitting the app and
+/// its argv contains "Mullvad VPN.app" (…/Mullvad VPN.app/Contents/Resources/
+/// mullvad-daemon -vv), so `pgrep -f "Mullvad VPN.app"` false-positives
+/// (field report 2026-12-25: hint said "running" with the GUI quit). Exact
+/// process-name match is the discriminator Mullvad's own installer uses
+/// (`pkill -x "Mullvad VPN"`).
 fn mullvad_app_running() -> bool {
+    pgrep_exact("Mullvad VPN")
+}
+
+/// The background daemon: starts at boot, survives GUI quit, and says
+/// nothing about whether the tunnel is up.
+fn mullvad_daemon_running() -> bool {
+    pgrep_exact("mullvad-daemon")
+}
+
+fn pgrep_exact(name: &str) -> bool {
     std::process::Command::new("pgrep")
-        .args(["-f", "Mullvad VPN.app"])
+        .args(["-x", name])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
@@ -1622,5 +1644,43 @@ mod tests {
         // It still resolves through the same name lookup the real list uses.
         let picked = pick_relay(&data, Some("Norway/Oslo"), &mut OsRng).unwrap();
         assert_eq!(picked.hostname, "no-osl-wg-001");
+    }
+
+    /// Field report 2026-12-25: the GUI was quit but the hint said "the
+    /// Mullvad app is running" — `pgrep -f` matched the root daemon, whose
+    /// argv contains "Mullvad VPN.app". Linux-only: a fake daemon inside
+    /// such a path must NOT count as the app; a fake GUI process must.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_daemon_alone_is_not_the_app() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sleep = if Path::new("/bin/sleep").exists() {
+            "/bin/sleep"
+        } else {
+            "/usr/bin/sleep"
+        };
+        let daemon_dir = tmp.path().join("Mullvad VPN.app/Contents/Resources");
+        std::fs::create_dir_all(&daemon_dir).unwrap();
+        let daemon = daemon_dir.join("mullvad-daemon");
+        let gui = tmp.path().join("Mullvad VPN");
+        std::fs::copy(sleep, &daemon).unwrap();
+        std::fs::copy(sleep, &gui).unwrap();
+
+        let mut d = std::process::Command::new(&daemon).arg("30").spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(mullvad_daemon_running(), "the fake daemon must be visible");
+        assert!(
+            !mullvad_app_running(),
+            "daemon argv contains 'Mullvad VPN.app' but the GUI is not running"
+        );
+
+        let mut g = std::process::Command::new(&gui).arg("30").spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(mullvad_app_running(), "the fake GUI must count as the app");
+
+        let _ = d.kill();
+        let _ = d.wait();
+        let _ = g.kill();
+        let _ = g.wait();
     }
 }
