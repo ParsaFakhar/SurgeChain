@@ -66,13 +66,16 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     reaches a bare `setup`. Files: src/cli.rs, src/state.rs, src/config.rs,
     src/surge/mod.rs, src/commands/mod.rs, tests/surge.rs, tests/state.rs,
     tests/setup_dry_run.rs.
-29. TODO — final write-up: CHANGELOG run-16/17, RUNBOOK (DNS bootstrap order,
-    hostile-network playbook, LWO/Shadowsocks note, use `install` not `cp`,
-    macOS resolver note per LAST_RUN), TEST_PLAN macOS steps F–H (incl. DNS
-    diagnostics: scutil --dns, dscacheutil), SOURCES.md new rows, FINAL.md
-    rewrite, exact pull/build/install/run commands in the chat reply
-    (credential placeholders; user said creds are mock). NO binary
-    deliverable: the user builds on macOS himself (LAST_RUN demand).
+29. IN PROGRESS — final write-up (last slice). Files: CHANGELOG.md (root),
+    RUNBOOK.md (root), HANDOFF/TEST_PLAN.md, HANDOFF/SOURCES.md,
+    HANDOFF/FINAL.md. Content: CHANGELOG run-16/17/18; RUNBOOK (DNS bootstrap
+    order, hostile-network playbook, LWO/Shadowsocks note, use `install` not
+    `cp`, macOS resolver note per LAST_RUN, when to use --dns-fallback);
+    TEST_PLAN macOS steps F–H (incl. DNS diagnostics: scutil --dns,
+    dscacheutil); SOURCES.md new rows; FINAL.md rewrite; exact
+    pull/build/install/run commands in the chat reply (credential
+    placeholders; user said creds are mock). NO binary deliverable: the user
+    builds on macOS himself (LAST_RUN demand). End PROJECT COMPLETE.
 
 ## NEXT ACTION
 
