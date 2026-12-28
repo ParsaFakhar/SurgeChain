@@ -1,9 +1,10 @@
 # TEST_PLAN — what the Linux sandbox cannot run
 
-Run 19 Linux results (all green, crate 2.3.0, rustc 1.101.0):
-`cargo build --release` OK; `cargo test --release` **247 passed / 0 failed**;
+Run 23 Linux results (all green, crate 2.3.0, rustc 1.101.0):
+`cargo build --release` OK; `cargo test --release` **288 passed / 0 failed**;
 `cargo clippy --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 The shim overflow test passes on a kernel with `tcp_wmem` max 4 MB (24 MB flood).
+(Run 19: 247; run 21: 255; run 22: 274 → 278; run 23: 288.)
 
 Everything below needs macOS (launchd, lsof, Surge) or live credentials.
 Run them in order on the Mac; each step says what to expect. The historical
@@ -74,7 +75,7 @@ surgechain install                    # second run: "already installed", no new 
 ## D. Test suite on macOS
 
 ```bash
-cargo test --release                  # expect 247 passed / 0 failed
+cargo test --release                  # expect 288 passed / 0 failed
 cargo test --release --test shim      # includes the 24 MB overflow flood
 ```
 tests/setup_failure.rs is macOS-safe: it never bootstraps a real LaunchAgent
@@ -179,6 +180,73 @@ surgechain setup --relay-cache ~/.surgechain/relays.json --dry-run ...
 # automatic <state-dir>/relays.json fallback)
 ```
 
+## I. Deep probe on the Mac (slices 32–33, RUNBOOK §10e)
+
+The connect-timeout failure (`tcp connect error: Operation timed out
+(os error 60)`) and the poisoning hypothesis can only be separated on the
+user's network. The Linux sandbox already proved the code paths: honest
+answer → `Works`; `/etc/hosts` poisoning to 10.255.255.1 → `POISONED DNS`
+with the trusted 45.83.223.193 probed OK (run 22).
+
+```bash
+surgechain doctor --network
+```
+Read, in order:
+1. the resolver/DNS/TCP lines (§11c) — a total DNS blackout is the app's
+   kill switch, not filtering;
+2. the trusted DoH view line (NodeMaven first, then direct) and the
+   system-vs-trusted comparison;
+3. per-address lines: `TCP <ip>:443 …` then `HTTPS <ip> …` with the phase
+   (connect / tls / headers / body) and timing — IPv4/IPv6 labeled;
+4. the final `verdict:` line. Match it against the RUNBOOK §10e table:
+   - `Works` → the network is not the problem; look at account/Surge;
+   - `POISONED DNS` or `IP BLOCK` → use the NodeMaven route (setup retries
+     it by itself) or `--api-proxy`;
+   - `FILTERED AFTER CONNECT (phase: tls)` → SNI/DPI on the name.
+5. Timing sanity: a blackholed IP must fail in ~10 s (the connect budget),
+   NOT ~75 s (the old macOS SYN-retry ceiling).
+
+Optional poisoning rehearsal on the Mac (restores afterwards!):
+
+```bash
+sudo cp /etc/hosts /etc/hosts.bak-surgechain
+echo "10.255.255.1 api.mullvad.net" | sudo tee -a /etc/hosts
+surgechain doctor --network           # expect POISONED DNS, trusted IP probed OK
+sudo cp /etc/hosts.bak-surgechain /etc/hosts && sudo rm /etc/hosts.bak-surgechain
+sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+```
+
+Also confirm the shim late-bind fix (slice 34): `surgechain service restart`
+then `service status` — the ok line may say "took N.N s to bind"; a failure
+now says "NOT listening after 5 s" instead of the old one-shot 700 ms check.
+
+## J. Device-slot auto-evict on a real account (slice 36, RUNBOOK §11h)
+
+Needs a real Mullvad account with all 5 slots used (`surgechain devices`
+lists them). The fake-API tests pin the logic; only the live API proves the
+DELETE/POST sequence end to end.
+
+```bash
+surgechain devices                    # 5 rows; note the newest NOT used here
+surgechain show                       # state.json's device id = the protected one
+surgechain setup --location 'UK' --isp bt \
+  --mullvad-location 'Norway/Oslo' \
+  --conf ~/Library/Application\ Support/Surge/Profiles/Test.conf
+# expect, in order: NodeMaven preflight ok → relay list → device slots 5/5 →
+# WARNING "freeing the newest device not used here: '<name>' (<id>)" →
+# DELETE that device → registered device '<new>' → profile written.
+surgechain devices                    # still 5 rows; the protected id survives
+```
+
+Variants:
+- `--no-auto-evict` on a full account → the old error lists the devices,
+  nothing is deleted, exit 1;
+- `--evict <id> --yes` → exactly that device goes, even if it is not the
+  newest (explicit wins over auto);
+- `--reuse-device <name>` → key rotated, no slot consumed, no DELETE;
+- the state.json device is NEVER the auto-evict victim, even when it is the
+  newest (keep is matched by id).
+
 ## Still unverified after this plan
 
 - Real hostile-network behavior (ISP/DPI filtering) — only the user's network
@@ -190,3 +258,10 @@ surgechain setup --relay-cache ~/.surgechain/relays.json --dry-run ...
 - Surge's concurrent-DNS semantics with `, system` live (G), the real
   Mullvad GUI/daemon discrimination (H), and the cache fallback on real
   launchd (H) — Linux tests cover the code paths with fakes only.
+- Which filtering mechanism hits the user's Mac (I): the deep probe's
+  verdict is the measurement; until it runs there, poisoning vs IP-block
+  vs SNI-filter stays UNVERIFIED (the sandbox proved the code, not the
+  network).
+- The live DELETE/POST auto-evict sequence against the real Mullvad API (J)
+  and the shim late-bind line on real launchd (I) — fake-API/fake-listener
+  tests only here.
