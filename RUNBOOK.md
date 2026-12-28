@@ -403,6 +403,47 @@ relay's 443/80/5001 — it does not speak LWO/QUIC/Shadowsocks. Use the app's
 obfuscation to bootstrap the API path, then let the shim carry the chain; if
 the relay's TCP ports are shaped (§10b), no flag here changes that.
 
+**e. `tcp connect error: Operation timed out (os error 60)` — the
+connect-timeout failure mode.** The 2026-12-26 transcript failed with
+`client error (Connect): tcp connect error: Operation timed out (os error
+60)`. That is a TCP **connect** timeout: the SYN to the resolved IP got no
+answer at all. macOS retries a blackholed SYN for ~75 s before giving up
+with ETIMEDOUT (os error 60). It is NOT a resolution failure and NOT the
+old body-read timeout (§10a).
+
+The trap: "the name resolved, so DNS is fine" is **false**. A poisoned
+answer also resolves — a connect timeout to the resolved IP is exactly what
+poisoning looks like. Measured: `api.mullvad.net` has ONE A record
+(45.83.223.193 at measurement, TTL 60 s) and NO AAAA, so broken IPv6 is out
+for this host; the short TTL means the IP rotates and a stale cached answer
+is plausible.
+
+Since run 21 the client sets a 10 s `connect_timeout` (a blackholed IP fails
+fast instead of stalling ~75 s, and the next address is tried), and a GET's
+send-phase timeout is retried once (writes are never retried). Since run 22,
+`surgechain doctor --network` runs a **deep probe** instead of guessing: it
+fetches a trusted DNS view over DoH (through NodeMaven first, then direct),
+compares it with the system answer, TCP-probes every candidate address
+(IPv4 and IPv6 labeled), and forces an HTTPS request to each IP
+(`Range: bytes=0-0` — one byte, not the 753 KB list), classifying how far
+each attempt got (dns / connect / tls / headers / body). It ends in a
+verdict:
+
+| Verdict line | Meaning | Next step |
+|---|---|---|
+| `the answer is honest and … answers directly` | DNS honest, direct path works | the failure is elsewhere: account, credentials, Surge |
+| `POISONED DNS` | system answer ≠ trusted answer and does not work | give the API a remote-resolving path: setup's NodeMaven retry, or `--api-proxy 'socks5h://…'` |
+| `IP BLOCK` | right address, TCP connect never opens | the network blackholes the API's IP (IP-list blocking); NodeMaven / Surge proxy / change network |
+| `BLOCK PAGE — … HTTP <status>` | TCP + TLS work, but a non-2xx answer | captive portal or filtering middlebox; log in to the portal or use NodeMaven |
+| `FILTERED AFTER CONNECT … (phase: tls)` | connect opens, TLS handshake dies | SNI/DPI filtering or an intercepting certificate; tunnel or proxy |
+| `FILTERED AFTER CONNECT … (phase: headers/body)` | TLS completes, response never comes / is cut off | filtered after the handshake; tunnel or proxy |
+| `does not resolve here` | no address to probe | resolver problem first (§11c — often the app's kill switch) |
+| `no IPv4 HTTPS result to judge` | AAAA-only answer; the forced probe is IPv4-only | rare for this host (no AAAA measured) |
+
+On a filtered network the verdict is usually `IP BLOCK` or `POISONED DNS`;
+both are answered by the NodeMaven route, which `setup` retries by itself.
+TEST_PLAN step I runs the deep probe on the Mac.
+
 ## 11. Typing the flags once (`surgechain config`)
 
 `setup` needs the account number,‌ the NodeMaven proxy pair,︆ the residential
@@ -617,3 +658,32 @@ relay uses a literal IP (no DNS); WireGuard's tunnel DNS (10.64.0.1) answers
 only once the handshake is up; `verify`/`rotate` reach the API through Surge
 or NodeMaven (remote DNS). So a name that fails before the tunnel is up is
 expected — bring the tunnel up first (§11b), then re-test.
+
+### 11h. "all 5 Mullvad device slots are used" — setup now frees one itself
+
+Every real `setup` registers a device, so they pile up across runs. Until
+run 23 a full account stopped setup with nothing registered. Now `setup`
+frees a slot **automatically**: it deletes the NEWEST device that is NOT the
+one `~/.surgechain/state.json` points at (a leftover from an earlier run),
+with a loud warning naming it, then registers the new device:
+
+```
+! all 5 Mullvad device slots are used; freeing the newest device not
+  used here: '<name>' (<device-id>) — `--no-auto-evict` stops this
+```
+
+Guardrails:
+
+- the device your current profile uses (state.json) is **never** auto-evicted;
+- `--evict <id-or-name> --yes` still wins when you name the victim yourself;
+- `--no-auto-evict` restores the old refuse: the error lists the devices and
+  nothing is deleted;
+- `--reuse-device <name>` rotates the key on an existing device and consumes
+  no slot at all;
+- a create the API refuses (400/409/429) never triggers a second eviction
+  round.
+
+`surgechain devices` lists the slots (created / name / IP / id). The order
+is unchanged: NodeMaven preflight → relay list → devices → reuse/evict →
+create → profile — a full account no longer leaves you with nothing
+registered. Live proof on a real account: TEST_PLAN step J.
