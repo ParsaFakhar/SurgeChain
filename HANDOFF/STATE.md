@@ -1,31 +1,68 @@
-# STATE — Run 26
+# STATE — Run 27
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
-## Session-start audit (run 26, confirmed from git + checks)
+## Session-start audit (run 27, confirmed from git + checks)
 
-- Last `done:` = ac821d0 (slice 39). Unchecked range ac821d0..HEAD =
-  e4801cb/8f69a27/3873f7e/d654626/0097251 (slice 40 wip: IN PROGRESS
-  declaration, RUNBOOK §10e+§11f, TEST_PLAN step K + run-25 header,
-  CHANGELOG runs 24–25, SOURCES rows) + fcaf70a (user updated the
-  "last thinking" paste in LAST_RUN.md, +13/-10; no new demands).
-  Outside HANDOFF/ only RUNBOOK.md + CHANGELOG.md changed — docs, read in
-  full, complete and consistent with the code (is_reserved, first_on_path,
-  RESERVED/PRIVATE flag, no-trusted-view wording all present in src/).
-  Nothing half-finished to repair; no code changed since slice 39.
+- Last `done:` = c0148a8 (slice 40, PROJECT COMPLETE). Unchecked range
+  c0148a8..HEAD = 27d1849 only (user rewrote LAST_RUN.md, +515/-21: a full
+  field debugging transcript). HANDOFF-only → nothing to repair. Reopened
+  by the new field round, not by unfinished code.
 - Baseline green BEFORE any change: build OK, 296 tests / 0 failed,
   clippy -D warnings clean, fmt clean (stable 1.101.0). cc + pgrep present;
-  rustup installed fresh; 8 GB RAM / 4 cores.
-- The cut-off session got through RUNBOOK → TEST_PLAN → CHANGELOG →
-  SOURCES; the newest "next:" (0097251) = FINAL.md rewrite for runs 24–25.
-  That is the only remaining slice-40 work, then the done commit + the
-  exact commands in the chat reply. LAST_RUN's demands were all audited in
-  run 25 (device-check claim not reproducible in current code; creds
-  "fake" is a user statement, unverified — rotation + purge still open).
+  toolchain still installed from run 26; 8 GB RAM / 4 cores.
+- FIELD CONFIRMATIONS (2026-12-28T22:28 transcript, new 2.3.0 binary):
+  slice 38 WORKS live — install said "plain `surgechain` currently runs
+  /Users/…/bin/surgechain (earlier on PATH); installing there" and
+  overwrote it; `command -v` then named the new copy. Slice 39 WORKS live —
+  system answer 10.10.34.35 flagged "!! RESERVED/PRIVATE", deep probe
+  printed the hijack lines, verdict POISONED DNS. Setup SUCCEEDED via the
+  NodeMaven retry: device slots **4/5** (NOT 0/5 — the live list again
+  contradicts the old "no device" claim), registered 'rested diver' →
+  10.158.200.77, relay no-osl-wg-101 (141.98.253.5), handshake 172 ms,
+  verify all green, ipinfo.io shows UK in Surge Enhanced mode. The real IP
+  45.83.223.193 opens TCP (157 ms) but TLS dies after 10 s → SNI/DPI filter
+  on the real IP too; NodeMaven (socks5h) is the working path.
+- NEW BUGS / DEMANDS from LAST_RUN (→ slices 42–46):
+  (1) `relay --mullvad-location 'Netherlands/Amsterdam'` picked
+  nl-ams-wg-201 (169.150.196.2) then "error: unterminated surgechain
+  managed block … refusing to rewrite"; afterwards "not connecting at
+  all". ROOT CAUSE found in code: relay does `state::save` BEFORE
+  `rewrite_conf` (commands/mod.rs ~1352/1357) — when the rewrite fails,
+  state.json points at the NEW relay while the profile keeps the OLD one;
+  the shim restarts onto the new relay, Surge still has the old peer →
+  broken chain. Also `doctor --fix`/rewrite_profile dead-ends on the same
+  unterminated block (no recovery path). → slice 42.
+  (2) `devices` prompts "Mullvad account number (16 digits)" and fails
+  direct (Connection refused) — it never loads the saved config account
+  and has no NodeMaven/Surge fallback. User: "remove the asking … you
+  should already have the info from the setup command". → slice 43.
+  (3) Mullvad server rotation wanted: another server in the SAME location
+  (Norway/Oslo) or an argument to change country. → slice 44.
+  (4) "we should never directly connect to nodemaven, only through
+  Mullvad" — the tool's own probes (setup preflight, verify [3/3], rotate
+  post-check, doctor) dial NodeMaven DIRECTLY; the data plane already
+  rides Mullvad (underlying-proxy). Bootstrap paradox: first setup has no
+  tunnel yet. → slice 45 (research + feasible routing).
+  (5) Surge app settings checklist (ON/OFF/values, esp. the DNS section)
+  + research the DNS timeout (10.64.0.1:53) / near-zero throughput under
+  Chrome load. Network is 172.20.10.9/172.20.10.1 (iPhone-hotspot range,
+  PROBABLE); resolvers 1.1.1.2/9.9.9.9 but answers hijacked to 10.10.34.35
+  + a DNS64-looking v6 2001:4188:2:600:10:10:34:35. → slice 46.
+  (6) Constraints: repo lives in ~/Documents/SurgeChain; ALL transcript
+  names/paths are fake/mocked — no hardcoding, modern practices.
+- SECURITY unchanged: creds in PUBLIC history (35ca652) still look real;
+  rotate + purge remain user actions. Transcript creds declared fake by
+  the user (unverified). Agent files/replies use placeholders only.
 
-## Earlier audits (runs 20–25, compressed; details in SOURCES/FINAL/CHANGELOG)
+## Earlier audits (runs 20–26, compressed; details in SOURCES/FINAL/CHANGELOG)
+
+- Run 26: unchecked range = slice-40 docs (RUNBOOK/TEST_PLAN/CHANGELOG/
+  SOURCES landed in the cut-off run-25 session) + user LAST_RUN paste
+  update fcaf70a. Baseline 296/0 green; no code changed. Finished slice 40
+  (FINAL.md rewrite + SOURCES run-26 row + STATE done). PROJECT COMPLETE.
 
 - Run 25: unchecked range HANDOFF-only (slice 39 declared, no code + user
   LAST_RUN rewrite a1023e7). Baseline 293/0 green. LAST_RUN device-check
@@ -196,16 +233,50 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     (5e5ccb8) + the SOURCES run-26 audit row (350c4ad). Checks green on
     the final tree: build OK, 296/0, clippy/fmt clean; no code changed
     this run. NO binary deliverable (user builds on macOS); exact
-    commands in the chat reply. PROJECT COMPLETE.
+    commands in the chat reply. PROJECT COMPLETE. (Reopened by run 27:
+    new field debugging round.)
+41. DONE (run 27) — session-start audit above; baseline 296/0 + clippy/fmt
+    green; unchecked range was the user's LAST_RUN rewrite only.
+42. TODO — relay/profile robustness (the "not connecting at all" bug):
+    (a) ATOMICITY — relay must rewrite the profile BEFORE saving state, so
+    a failed rewrite never diverges state.json (new relay) from the profile
+    (old peer); on rewrite failure leave state untouched and the chain on
+    the old relay. (b) RECOVERY — an unterminated managed block must not
+    dead-end relay/doctor --fix: recover from the newest clean backup the
+    tool made (loud warning), or salvage safely. Files: src/commands/mod.rs
+    (relay), src/surge/mod.rs (write_profile/strip_managed recovery), tests.
+43. TODO — saved account + API fallback for read commands: devices/evict/
+    locations load the saved config account (no interactive prompt when
+    config has it) and reach the API via the same direct→NodeMaven→Surge
+    fallback as setup/relay (no bare direct dial that dies on a hijacked
+    resolver). User: "remove the asking for mullvad number". Files:
+    src/commands/mod.rs (account_or_ask/devices/evict/locations), tests.
+44. TODO — Mullvad server rotation: pick ANOTHER server in the SAME
+    location (e.g. a different Norway/Oslo relay), with an optional
+    country/location change; reuse the relay plumbing + cache. Files:
+    src/cli.rs, src/commands/mod.rs (relay/rotate), src/relay.rs, tests.
+45. TODO — NodeMaven only through Mullvad (user demand): audit every direct
+    NodeMaven dial (setup preflight, verify [3/3], rotate post-check,
+    doctor, trusted DoH); route through the tunnel/Surge listener when it
+    is up; document the bootstrap exception (first setup has no tunnel).
+    Research feasibility (proxy chaining) first. Files: src/commands/mod.rs,
+    src/nodemaven/mod.rs, possibly src/net, tests + RUNBOOK.
+46. TODO — research + Surge settings checklist: DNS timeout 10.64.0.1:53 /
+    near-zero throughput under Chrome load (TCP head-of-line blocking +
+    hotspot NAT64/DNS64 hijack evidence); a concrete Surge app ON/OFF/values
+    list incl. the DNS section. Record once in SOURCES.md; RUNBOOK section.
+47. TODO — final write-up (last slice): RUNBOOK + TEST_PLAN (new step L) +
+    CHANGELOG runs 26–27 + SOURCES rows + FINAL.md + STATE; exact commands
+    in the chat reply. NO binary deliverable (user builds on macOS).
 
 ## NEXT ACTION
 
-None for the agent — PROJECT COMPLETE. Outstanding USER actions:
-TEST_PLAN I/J/K measurements on the Mac (deep probe on the real hijacked
-resolver, install PATH-shadow check, empty-account registration, live
-NodeMaven fetch + handshake, auto-evict); credential rotation + git
-history purge (security, see Notes). If a new field failure arrives,
-reopen with a new run number and a session-start audit.
+Slice 42 (relay/profile robustness — the broken-chain bug, highest value):
+rewrite-before-save atomicity + unterminated-block recovery, with tests.
+Then 43 (saved account + fallback), 44 (Mullvad rotate), 45 (NodeMaven
+routing), 46 (research + Surge checklist), 47 (final write-up). Outstanding
+USER actions: TEST_PLAN I/J/K + the new run-27 steps; credential rotation +
+history purge (security).
 
 ## How to check (fresh sandbox)
 
@@ -215,10 +286,11 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
-Run 26: baseline green at session start (296 tests / 0 failed, clippy/fmt
-clean, stable 1.101.0); unchecked range was slice-40 docs + the user's
-LAST_RUN paste update. cc + pgrep already present; only rustup needed
-installing. No code changed this run (docs-only final write-up).
+Run 27: baseline green at session start (296 tests / 0 failed, clippy/fmt
+clean, stable 1.101.0); unchecked range was the user's LAST_RUN field
+transcript only. cc + pgrep + toolchain already present from run 26.
+Run 26: baseline 296/0 green; unchecked range was slice-40 docs + the
+user's LAST_RUN paste update. No code changed (docs-only final write-up).
 Run 25: baseline 293/0 green; slice 39 landed: 296 tests / 0 failed (+3),
 clippy/fmt clean; live hijack rehearsal + honest-answer smoke both correct.
 Run 24: baseline 288/0 green; slice 38 landed: 293/0 (+5), clippy/fmt clean.
