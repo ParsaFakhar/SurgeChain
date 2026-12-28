@@ -32,16 +32,23 @@ impl Resolved {
     pub fn summary(&self) -> String {
         let right = match &self.error {
             Some(e) => format!("fail {:>6} ms  {e}", self.ms),
-            None => format!(
-                "ok   {:>6} ms  {}",
-                self.ms,
-                self.addrs
-                    .iter()
-                    .take(2)
-                    .map(|a| a.to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
+            None => {
+                let line = format!(
+                    "ok   {:>6} ms  {}",
+                    self.ms,
+                    self.addrs
+                        .iter()
+                        .take(2)
+                        .map(|a| a.to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                if self.addrs.iter().any(is_reserved) {
+                    format!("{line}  !! RESERVED/PRIVATE — a hijacked answer, not the real host")
+                } else {
+                    line
+                }
+            }
         };
         format!("{:<24} {right}", self.host)
     }
@@ -195,6 +202,36 @@ pub fn split_by_family(addrs: &[IpAddr]) -> (Vec<IpAddr>, Vec<IpAddr>) {
         addrs.iter().filter(|a| a.is_ipv4()).copied().collect(),
         addrs.iter().filter(|a| a.is_ipv6()).copied().collect(),
     )
+}
+
+/// An address a PUBLIC name (like api.mullvad.net) can never legitimately
+/// resolve to: private, loopback, link-local, CGNAT, unspecified/broadcast
+/// or documentation space (v6: ULA, link-local, loopback, documentation).
+/// A system answer inside these ranges is a HIJACK — a hosts-file entry or
+/// a poisoned resolver answer — not a routing problem. Field report
+/// 2026-12-28: api.mullvad.net → 10.10.34.36 (RFC1918), ~75 s blackhole,
+/// os error 60; the real answer is 45.83.223.193 (SOURCES, run 20).
+pub fn is_reserved(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_shared()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.octets()[0] == 0
+        }
+        IpAddr::V6(v6) => {
+            let seg = v6.segments();
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || (seg[0] & 0xfe00) == 0xfc00
+                || (seg[0] & 0xffc0) == 0xfe80
+                || (seg[0] == 0x2001 && seg[1] == 0x0db8)
+        }
+    }
 }
 
 /// Record types the trusted view asks for.
@@ -635,6 +672,9 @@ pub enum Verdict {
     Works,
     /// The system answer shares no address with the trusted answer and does
     /// not work: DNS is being answered by someone else (poisoned or stale).
+    /// Also returned with NO trusted view when every system address is
+    /// reserved/private ([`is_reserved`]) and TCP is dead: a public name can
+    /// never legitimately live there, so the answer itself is the lie.
     PoisonedDns,
     /// Answers agree (or no trusted view) and every address blackholes TCP.
     IpBlocked,
@@ -678,7 +718,10 @@ pub fn verdict(system: &[IpAddr], trusted: Option<&[IpAddr]>, reports: &[AddrRep
     }
     let any_tcp_ok = sys.iter().any(|r| r.tcp.is_ok());
     if !any_tcp_ok {
-        return if mismatch {
+        // An all-reserved system answer is a hijack even with no trusted
+        // view to compare against (field report 2026-12-28: 10.10.34.36).
+        let all_reserved = system.iter().all(is_reserved);
+        return if mismatch || all_reserved {
             Verdict::PoisonedDns
         } else {
             Verdict::IpBlocked
