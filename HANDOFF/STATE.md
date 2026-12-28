@@ -1,41 +1,39 @@
-# STATE — Run 25
+# STATE — Run 26
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
-## Session-start audit (run 25, confirmed from git + checks)
+## Session-start audit (run 26, confirmed from git + checks)
 
-- Last `done:` = ee0360b (slice 38). Unchecked range ee0360b..HEAD =
-  8662ccc (wip: slice 39 declared IN PROGRESS, STATE-only, `git show --stat`
-  proves no code) + a1023e7 (user rewrote LAST_RUN.md, +12/-262). Only
-  HANDOFF/ changed → nothing to repair. Slice 39 was declared but never
-  implemented (grep: no is_reserved anywhere in src/).
-- Baseline green BEFORE any code change: build OK, 293 tests / 0 failed,
+- Last `done:` = ac821d0 (slice 39). Unchecked range ac821d0..HEAD =
+  e4801cb/8f69a27/3873f7e/d654626/0097251 (slice 40 wip: IN PROGRESS
+  declaration, RUNBOOK §10e+§11f, TEST_PLAN step K + run-25 header,
+  CHANGELOG runs 24–25, SOURCES rows) + fcaf70a (user updated the
+  "last thinking" paste in LAST_RUN.md, +13/-10; no new demands).
+  Outside HANDOFF/ only RUNBOOK.md + CHANGELOG.md changed — docs, read in
+  full, complete and consistent with the code (is_reserved, first_on_path,
+  RESERVED/PRIVATE flag, no-trusted-view wording all present in src/).
+  Nothing half-finished to repair; no code changed since slice 39.
+- Baseline green BEFORE any change: build OK, 296 tests / 0 failed,
   clippy -D warnings clean, fmt clean (stable 1.101.0). cc + pgrep present;
   rustup installed fresh; 8 GB RAM / 4 cores.
-- LAST_RUN (a1023e7) claims audited: (1) "no device/slot out of 5 is
-  registered … the process for checking whether we are using a device is
-  faulty" — NOT reproducible in current code (confirmed by reading
-  register_device + setup wiring): the device list is a LIVE `mv.devices()`
-  GET; with 0 devices it goes straight to create (no reuse, no evict);
-  `keep` (state.json device_id) only PROTECTS against auto-evict, it never
-  assumes the device exists; `--reuse-device` is validated against the live
-  list and falls back to create with a warning. The transcript behavior is
-  the OLD PATH-shadowing binary's (run-24 audit; slice 38 fixes it). No new
-  slice needed; live re-check is a TEST_PLAN step. (2) "credentials are
-  fake, auto-replaced with mock data during push" — user statement,
-  unverified here; the NodeMaven password string still looks real, rotation
-  + history purge remain user actions. (3) The pasted "last thinking" matches
-  git: slice 38 landed (ee0360b), slice 39 cut off at the deep_probe step.
-- Run-24 root causes (confirmed then, still standing): system DNS answers
-  api.mullvad.net → 10.10.34.36 (RFC1918 private) = hijacked answer, real is
-  45.83.223.193; plain `surgechain` ran an OLDER PATH copy (slice 38 defeats
-  it). UNVERIFIED live: current-code NodeMaven relay fetch on that network;
-  bridge.log refusals/timeouts to 141.98.253.165:443/80/5001. TEST_PLAN I/J
-  + run-24 steps still open (user measurements).
+- The cut-off session got through RUNBOOK → TEST_PLAN → CHANGELOG →
+  SOURCES; the newest "next:" (0097251) = FINAL.md rewrite for runs 24–25.
+  That is the only remaining slice-40 work, then the done commit + the
+  exact commands in the chat reply. LAST_RUN's demands were all audited in
+  run 25 (device-check claim not reproducible in current code; creds
+  "fake" is a user statement, unverified — rotation + purge still open).
 
-## Earlier audits (runs 20–23, compressed; details in SOURCES/FINAL/CHANGELOG)
+## Earlier audits (runs 20–25, compressed; details in SOURCES/FINAL/CHANGELOG)
+
+- Run 25: unchecked range HANDOFF-only (slice 39 declared, no code + user
+  LAST_RUN rewrite a1023e7). Baseline 293/0 green. LAST_RUN device-check
+  claim audited: live `mv.devices()` GET, 0 devices → create directly,
+  `keep` only protects against auto-evict, `--reuse-device` validated
+  against the live list → NOT reproducible in current code (old
+  PATH-shadowing binary's behavior). Slice 39 landed: 296/0 (+3), live
+  hosts-poisoning rehearsal → POISONED DNS, honest → Works.
 
 - Run 23: unchecked range HANDOFF-only (slice 36 declared, no code; user
   LAST_RUN pasted the lost auto-evict design, settling A7/A8 in favor of
@@ -190,21 +188,23 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     trusted 45.83.223.193 probed 206, verdict POISONED DNS (reserved
     wording); honest answer → no flag, Works, rc=0; hosts restored.
     Files: src/net/health.rs (+3 unit tests), src/commands/mod.rs.
-40. IN PROGRESS (files: RUNBOOK.md, HANDOFF/TEST_PLAN.md, CHANGELOG.md,
-    HANDOFF/SOURCES.md, HANDOFF/FINAL.md, HANDOFF/STATE.md) — final write-up
-    (last slice): RUNBOOK §10e reserved-answer row + §11f PATH-shadow note;
-    TEST_PLAN step K (new-binary doctor verdict on the Mac, PATH-shadow
-    check, empty-account device check, live NodeMaven fetch, handshake);
-    CHANGELOG runs 24–25; SOURCES rows (run-25 audit, is_shared unstable,
-    rehearsal); FINAL.md rewritten for runs 24–25; exact commands in the
-    chat reply. NO binary deliverable (user builds on macOS).
+40. IN PROGRESS (remaining files: HANDOFF/FINAL.md, HANDOFF/STATE.md) —
+    final write-up (last slice). Already landed in the cut-off run-25
+    session and audited here: RUNBOOK §10e reserved-answer paragraph +
+    §11f PATH-shadow note (8f69a27); TEST_PLAN step K + run-25 header
+    (3873f7e); CHANGELOG runs 24–25 (d654626); SOURCES rows (0097251).
+    Remaining: FINAL.md rewritten for runs 24–25, STATE done-update,
+    exact commands in the chat reply. NO binary deliverable (user builds
+    on macOS).
 
 ## NEXT ACTION
 
-Slice 40 (final write-up: RUNBOOK + TEST_PLAN + CHANGELOG + SOURCES + FINAL +
-STATE; exact commands in the chat reply; NO binary deliverable). Outstanding
-user measurements: TEST_PLAN I/J (run 23) + the new run-24/25 steps;
-credential rotation + history purge still open (user action).
+Finish slice 40: rewrite HANDOFF/FINAL.md for runs 24–25 (changelog slices
+37–40, root causes PATH-shadow + reserved-answer hijack, device-check
+audit, assumptions, open problems, sources, untested A–K), then done:
+slice 40 with STATE updated in the same commit; exact commands in the chat
+reply. Outstanding user measurements: TEST_PLAN I/J/K; credential rotation
++ history purge still open (user action).
 
 ## How to check (fresh sandbox)
 
@@ -214,11 +214,12 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
-Run 25: baseline green at session start (293 tests / 0 failed, clippy/fmt
-clean, stable 1.101.0); unchecked range was HANDOFF-only (slice 39 declared,
-no code + user LAST_RUN rewrite). cc + pgrep already present; only rustup
-needed installing. Slice 39 landed: 296 tests / 0 failed (+3), clippy/fmt
-clean; live hijack rehearsal + honest-answer smoke both correct.
+Run 26: baseline green at session start (296 tests / 0 failed, clippy/fmt
+clean, stable 1.101.0); unchecked range was slice-40 docs + the user's
+LAST_RUN paste update. cc + pgrep already present; only rustup needed
+installing. No code changed this run (docs-only final write-up).
+Run 25: baseline 293/0 green; slice 39 landed: 296 tests / 0 failed (+3),
+clippy/fmt clean; live hijack rehearsal + honest-answer smoke both correct.
 Run 24: baseline 288/0 green; slice 38 landed: 293/0 (+5), clippy/fmt clean.
 Run 23: baseline 278/0 green; slice 36 landed: 288/0 (+10).
 Run 22: baseline 255/0 green. Sandbox needs `apt-get install -y procps`
