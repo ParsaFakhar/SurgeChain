@@ -137,16 +137,19 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     harness + range capture, GET send-timeout retried / POST not, probe_api
     Range/206/200/403/transport-no-retry. Files: src/net/mod.rs,
     src/mullvad/mod.rs, src/commands/mod.rs, tests/mullvad.rs.
-33. IN PROGRESS (run 21; files: src/net/health.rs, src/net/mod.rs,
-    src/commands/mod.rs, tests/deep_probe.rs) — doctor --network deep probe:
-    label every system-resolved api IP v4/v6 and TCP probe EACH (5 s); trusted
-    DoH view (via NodeMaven when creds exist, else direct) and compare ->
-    DNS-poisoning verdict; forced-IP HTTP probes via reqwest .resolve (system
-    IP vs trusted IP, IPv4-only) -> separates poisoning / IP-block / SNI-filter
-    / broken-IPv6; phase classification in errors (dns/connect/tls/headers/
-    body); actionable verdict text. Unit tests for verdict logic + DoH
-    parsing; integration with local stall servers where possible. Reuses
-    SOURCES.md DoH JSON shape + reqwest semantics (no re-research).
+33. DONE (run 22; 274 tests green (+19), clippy/fmt clean) — doctor --network
+    deep probe. src/net/health.rs: DoH JSON parse (A/AAAA, Status, min TTL),
+    doh_query/doh_url, Family split_by_family, Phase + phase_of (dns/connect/
+    tls/headers/body/other), forced_ip_probe[_with] (reqwest .resolve, Range
+    bytes=0-0, IPv4-only), AddrReport, answers_match, verdict() = Works /
+    PoisonedDns / IpBlocked / HttpBlocked(s) / Filtered(phase) / NoDns /
+    Unknown. src/commands/mod.rs: trusted_doh_view (NodeMaven socks5h first,
+    then direct), per-candidate TCP 5 s + forced HTTPS 12 s lines, verdict
+    text, print_network_layers returns the Resolved. tests/deep_probe.rs (7):
+    TLS stall→Tls, closed port→Connect, plain-HTTP peer→Tls, no fake ok(),
+    DoH 200/500 against a local server, phase labels. Live sandbox smoke:
+    honest answer → Works; /etc/hosts poisoning to 10.255.255.1 → PoisonedDns
+    with the trusted 45.83.223.193 probed OK.
 34. TODO (verify first) — install's post-restart "bridge did not stay up"
     then immediate second restart (transcript): if the code checks the UDP
     bind without waiting, add a bounded wait-for-listen (~5 s) before
@@ -165,14 +168,13 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 33 (doctor --network deep probe + tests): label every system-resolved
-api IP v4/v6 and TCP-probe each (5 s); trusted DoH view (via NodeMaven when
-creds exist, else direct) compared with the system answer → DNS-poisoning
-verdict; forced-IP HTTP probes via reqwest .resolve (system IP vs trusted IP,
-IPv4-only) → separates poisoning / IP-block / SNI-filter / broken-IPv6; phase
-classification (dns/connect/tls/headers/body); actionable verdict text. Reuse
-the DoH JSON shape + reqwest semantics already in SOURCES.md (no re-research).
-Then 34 (report_shim bounded poll — race confirmed), 35 (docs + reply).
+Slice 34 (report_shim bounded poll, race confirmed run 22): in
+src/service.rs `report_shim` (lines ~217-234) sleeps a fixed 700 ms and then
+checks `shim_listening` ONCE; the transcript shows "the bridge did not stay
+up" followed by an immediate second restart that works. Replace the sleep +
+single check with a bounded poll (e.g. every 100 ms up to ~5 s) before
+declaring failure; a unit/integration test that the poll tolerates a shim
+that starts late. Then 35 (docs + reply), 36 (device auto-evict demand).
 
 ## How to check (fresh sandbox)
 
@@ -196,6 +198,13 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
 ## Notes
 
+- Run 22, sandbox facts: 1 GB RAM — `cargo test --release` builds can die with
+  a bare "error: could not compile `surgechain` (lib)" (rustc OOM, no message);
+  re-run or use `CARGO_BUILD_JOBS=1`, it passes. Also needs
+  `apt-get install -y build-essential procps` (cc + pgrep) before the first
+  build. Verified end to end in the sandbox: honest answer → deep probe says
+  Works; /etc/hosts api.mullvad.net → 10.255.255.1 → PoisonedDns, with the
+  trusted 45.83.223.193 probed and answering 206 (restored /etc/hosts after).
 - Run 22, design conflict / question for the user: LAST_RUN demands automatic
   eviction when the 5 Mullvad device slots are full, but audit A7/A8 (ruling
   in mullvad/mod.rs) says eviction is NEVER automatic — only `--evict <id>
