@@ -190,10 +190,14 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     trusted 45.83.223.193 probed 206, verdict POISONED DNS (reserved
     wording); honest answer → no flag, Works, rc=0; hosts restored.
     Files: src/net/health.rs (+3 unit tests), src/commands/mod.rs.
-40. TODO — final write-up (last slice): RUNBOOK + TEST_PLAN (new-binary doctor
-    verdict, PATH-shadow check, live NodeMaven fetch, handshake) + CHANGELOG
-    runs 24 + SOURCES rows + FINAL.md + STATE; exact commands in the chat
-    reply. NO binary deliverable (user builds on macOS).
+40. IN PROGRESS (files: RUNBOOK.md, HANDOFF/TEST_PLAN.md, CHANGELOG.md,
+    HANDOFF/SOURCES.md, HANDOFF/FINAL.md, HANDOFF/STATE.md) — final write-up
+    (last slice): RUNBOOK §10e reserved-answer row + §11f PATH-shadow note;
+    TEST_PLAN step K (new-binary doctor verdict on the Mac, PATH-shadow
+    check, empty-account device check, live NodeMaven fetch, handshake);
+    CHANGELOG runs 24–25; SOURCES rows (run-25 audit, is_shared unstable,
+    rehearsal); FINAL.md rewritten for runs 24–25; exact commands in the
+    chat reply. NO binary deliverable (user builds on macOS).
 
 ## NEXT ACTION
 
