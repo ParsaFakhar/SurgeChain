@@ -328,6 +328,32 @@ fn resolve_state_dir(s: Option<&str>) -> Option<PathBuf> {
 pub fn inspect(ctx: &Ctx) -> Report {
     let mut r = Report::default();
 
+    // PATH shadowing is independent of the plist: plain `surgechain` may run
+    // an older copy earlier on PATH while this binary and the agent are newer
+    // (field report 2026-12-28 — every "fixed" command ran old code). Check it
+    // first so it is reported even on a fresh checkout with no LaunchAgent.
+    if let Some(first) = crate::install::first_on_path() {
+        if !same_path(&first, ctx.source) {
+            let agent_prog = ctx
+                .plist
+                .and_then(|p| fs::read_to_string(p).ok())
+                .and_then(|t| parse(&t).program);
+            let agent_differs = agent_prog
+                .as_deref()
+                .map(|p| !same_path(Path::new(p), &first))
+                .unwrap_or(true);
+            if agent_differs {
+                r.notes.push(format!(
+                    "plain `surgechain` runs {} (first on PATH) - not this binary ({}) nor the \
+                     agent's copy. An older install shadows them; install the newest build over \
+                     it (`./target/release/surgechain install`) or remove the stale copy",
+                    first.display(),
+                    ctx.source.display()
+                ));
+            }
+        }
+    }
+
     let Some(plist) = ctx.plist else {
         r.notes.push("no plist path (HOME is unset?)".into());
         return r;
@@ -947,8 +973,29 @@ pub fn stale_warning() {
         return;
     }
     log::warn(format!("the LaunchAgent runs a different build: {p}"));
-    log::info("  this is the shim that `verify` is about to talk to; replace it with");
-    log::info("  `surgechain doctor --fix` (or `--from target/release/surgechain`)");
+    // PATH shadowing: the copy the shell runs may be neither this one nor the
+    // agent's (field report 2026-12-28 — an old ~/bin copy ran every command
+    // while the agent had the fresh ~/.local/bin build).
+    if let Some(first) = crate::install::first_on_path() {
+        if !same_path(&first, &me) {
+            log::warn(format!(
+                "  plain `surgechain` resolves to {} (first on PATH), not this binary ({})",
+                first.display(),
+                me.display()
+            ));
+        }
+    }
+    if target.exists() && newer_than(&target, &me) {
+        // doctor --fix from here would DOWNGRADE the agent. Say so instead.
+        log::info("  the agent's copy is NEWER than the one you ran — you are running an older");
+        log::info(format!(
+            "  copy (PATH shadowing?). Update every copy from the newest build:  {} install",
+            target.display()
+        ));
+    } else {
+        log::info("  this is the shim that `verify` is about to talk to; replace it with");
+        log::info("  `surgechain doctor --fix` (or `--from target/release/surgechain`)");
+    }
 }
 
 #[cfg(test)]

@@ -186,15 +186,21 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 37. DONE (run 24) — session-start audit above; baseline 288/0 + clippy/fmt
     green; unchecked range was the user's LAST_RUN rewrite only.
-38. IN PROGRESS (files: src/install.rs, src/deploy.rs, tests/install.rs,
-    tests/doctor.rs) — install defeats PATH shadowing: find the FIRST `surgechain` on
-    PATH; when it shadows the chosen dest and its dir is writable (regular
-    file, not a symlink), install THERE (atomic overwrite of the stale copy)
-    and repoint the agent, so plain `surgechain` runs the new build with zero
-    manual steps; otherwise warn with the exact fix. doctor: note the
-    shadowing copy. verify stale_warning: name the PATH winner and do not
-    advise downgrading a newer agent copy. Files: src/install.rs,
-    src/deploy.rs, tests/install.rs, tests/doctor.rs.
+38. DONE (run 24; 293 tests green (+5), clippy/fmt clean) — install defeats
+    PATH shadowing: install::first_on_path[_in] finds the FIRST executable
+    `surgechain` on PATH (the copy the shell actually runs). In install::run,
+    when that winner shadows the chosen dest and its dir is writable (regular
+    file, not a symlink) and no explicit --dir was given, install THERE
+    (atomic overwrite of the stale copy) and repoint the agent → plain
+    `surgechain` runs the new build with zero manual steps; otherwise (explicit
+    --dir, or not writable, or a symlink) warn loudly with the exact `rm` /
+    PATH fix and print the full dest path in the next hint. doctor inspect():
+    a shadow note at the TOP (fires even with no plist) naming the winning
+    copy when it differs from both this binary and the agent's. verify
+    stale_warning(): names the PATH winner and, when the agent's copy is
+    NEWER, advises `<agent> install` instead of a downgrading doctor --fix.
+    Files: src/install.rs, src/deploy.rs, tests/install.rs (2), tests/doctor.rs
+    (1), install.rs unit tests (2).
 39. TODO — doctor --network flags a private/reserved system answer (the
     10.10.34.36 hijack): mark the DNS line, print the hijack explanation in
     deep_probe, and verdict PoisonedDns for an all-reserved answer with a dead
@@ -207,9 +213,9 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 38 (install PATH-shadow defeat). Then 39, then 40 (final write-up).
-Outstanding user measurements: TEST_PLAN I/J (run 23) + the new run-24 steps;
-credential rotation + history purge still open (user action).
+Slice 39 (private/reserved DNS answer → decisive hijack verdict). Then 40
+(final write-up). Outstanding user measurements: TEST_PLAN I/J (run 23) + the
+new run-24 steps; credential rotation + history purge still open (user action).
 
 ## How to check (fresh sandbox)
 
@@ -221,7 +227,8 @@ cargo build --release && cargo test --release && cargo clippy --all-targets -- -
 ```
 Run 24: baseline green at session start (288 tests / 0 failed, clippy/fmt
 clean, stable 1.101.0); unchecked range was the user's LAST_RUN rewrite only.
-cc + pgrep already present; only rustup needed installing.
+cc + pgrep already present; only rustup needed installing. Slice 38 landed:
+293 tests / 0 failed (+5), clippy/fmt clean.
 Run 23: baseline green at session start (278 tests / 0 failed, clippy/fmt
 clean, stable 1.101.0); unchecked range was HANDOFF-only (slice 36 declared,
 no code). cc + pgrep already present; only rustup needed installing.

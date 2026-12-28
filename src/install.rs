@@ -51,6 +51,52 @@ pub fn on_path(dir: &Path) -> bool {
     }
 }
 
+fn is_symlink(p: &Path) -> bool {
+    fs::symlink_metadata(p)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+/// A regular file the shell could exec (unix: any execute bit set).
+fn is_executable_file(p: &Path) -> bool {
+    let Ok(m) = fs::metadata(p) else {
+        return false;
+    };
+    if !m.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        m.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// The first executable `surgechain` the shell would run, scanning `entries`
+/// in order. This is the copy that wins when the user types plain
+/// `surgechain` — which may NOT be the one `install` just wrote (field report
+/// 2026-12-28: an older `~/bin` copy shadowed the fresh `~/.local/bin`
+/// install, so every "fixed" command still ran the old code).
+pub fn first_on_path_in(entries: &[PathBuf]) -> Option<PathBuf> {
+    for d in entries {
+        let cand = d.join("surgechain");
+        if is_executable_file(&cand) {
+            return Some(fs::canonicalize(&cand).unwrap_or(cand));
+        }
+    }
+    None
+}
+
+/// [`first_on_path_in`] over the `PATH` of the shell that started us.
+pub fn first_on_path() -> Option<PathBuf> {
+    let v = std::env::var_os("PATH")?;
+    first_on_path_in(&std::env::split_paths(&v).collect::<Vec<_>>())
+}
+
 fn writable_dir(dir: &Path) -> bool {
     let probe = dir.join(".surgechain-write-probe");
     match fs::write(&probe, b"x") {
@@ -163,7 +209,38 @@ pub fn run(a: &InstallArgs) -> Result<i32> {
     let me = fs::canonicalize(&me).unwrap_or(me);
     log::step(format!("install: {} ({VERSION})", me.display()));
 
-    let dir = pick_dir(a.dir.as_deref())?;
+    let mut dir = pick_dir(a.dir.as_deref())?;
+
+    // The copy the shell actually runs is the FIRST `surgechain` on PATH,
+    // which may sit in a directory that sorts before `dir`. Installing into
+    // `dir` would leave plain `surgechain` running that stale copy — the
+    // 2026-12-28 field report ("still the same old issue" with the fixes
+    // built but never executed). When we can write the winning directory,
+    // install THERE (atomic overwrite of the old copy) so the shell picks up
+    // this build with no manual step; an explicit --dir is always respected.
+    let winner = first_on_path();
+    let mut shadow: Option<PathBuf> = None;
+    if let Some(w) = &winner {
+        let dest0 = dir.join("surgechain");
+        let shadows = match (fs::canonicalize(w), fs::canonicalize(&dest0)) {
+            (Ok(a), Ok(b)) => a != b,
+            _ => true,
+        };
+        if shadows {
+            let wdir = w.parent().unwrap_or(Path::new(".")).to_path_buf();
+            if a.dir.is_none() && writable_dir(&wdir) && !is_symlink(w) {
+                log::info(format!(
+                    "  plain `surgechain` currently runs {} (earlier on PATH); \
+                     installing there so the shell picks up this build",
+                    w.display()
+                ));
+                dir = wdir;
+            } else {
+                shadow = Some(w.clone());
+            }
+        }
+    }
+
     let dest = dir.join("surgechain");
     let already = fs::canonicalize(&dest).map(|p| p == me).unwrap_or(false);
     let on_path = on_path(&dir);
@@ -176,6 +253,12 @@ pub fn run(a: &InstallArgs) -> Result<i32> {
             me.display(),
             dest.display()
         ));
+        if let Some(w) = &shadow {
+            log::warn(format!(
+                "  plain `surgechain` would still run {} (earlier on PATH, not writable here)",
+                w.display()
+            ));
+        }
         if on_path {
             log::info(format!("  {} is on PATH", dir.display()));
         } else if let Some(rc) = &rc {
@@ -267,8 +350,21 @@ pub fn run(a: &InstallArgs) -> Result<i32> {
         service::ensure(&state_dir)?;
     }
 
+    if let Some(w) = &shadow {
+        log::warn(format!(
+            "  an older `surgechain` at {} is earlier on PATH and cannot be replaced here;",
+            w.display()
+        ));
+        log::warn("  plain `surgechain` will KEEP running it. Remove it, or put this dir first:");
+        log::info(format!(
+            "    rm {}        # or:  export PATH=\"{}:$PATH\"",
+            w.display(),
+            dir.display()
+        ));
+    }
+
     let will_be_on_path = on_path || (rc.is_some() && !a.no_path);
-    if !on_path && will_be_on_path {
+    if !on_path && will_be_on_path && shadow.is_none() {
         log::info("");
         log::info("  open a new terminal (or source the file above), then:");
     }
@@ -278,7 +374,7 @@ pub fn run(a: &InstallArgs) -> Result<i32> {
         "setup --location 'UK' --isp bt --mullvad-location 'Norway/Oslo' --conf <profile>"
             .to_string()
     };
-    if will_be_on_path {
+    if will_be_on_path && shadow.is_none() {
         log::info(format!("  next:  surgechain {next}"));
     } else {
         log::info(format!("  next:  {} {next}", dest.display()));
@@ -298,6 +394,50 @@ mod tests {
         let entries = vec![PathBuf::from("/usr/bin"), dir.clone()];
         assert!(on_path_in(&entries, &dir));
         assert!(!on_path_in(&entries, &tmp.path().join("nope")));
+    }
+
+    #[cfg(unix)]
+    fn exe_file(dir: &Path, bytes: &[u8]) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        fs::create_dir_all(dir).unwrap();
+        let p = dir.join("surgechain");
+        fs::write(&p, bytes).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn first_on_path_picks_the_earliest_executable_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let empty = tmp.path().join("empty");
+        fs::create_dir_all(&empty).unwrap();
+        let old = tmp.path().join("old");
+        let new = tmp.path().join("new");
+        let old_p = exe_file(&old, b"old build");
+        exe_file(&new, b"new build");
+        // `old` sorts first: it is what plain `surgechain` runs.
+        let entries = vec![empty.clone(), old.clone(), new.clone()];
+        assert_eq!(first_on_path_in(&entries), Some(old_p));
+        // Without the earlier dir, the later copy wins.
+        assert_eq!(
+            first_on_path_in(&[empty, new.clone()]),
+            Some(new.join("surgechain"))
+        );
+        assert_eq!(first_on_path_in(&[]), None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_non_executable_file_is_not_a_winner() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("bin");
+        fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("surgechain");
+        fs::write(&p, b"not executable").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(first_on_path_in(&[dir]), None);
     }
 
     #[test]

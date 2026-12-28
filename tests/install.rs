@@ -143,6 +143,76 @@ fn dry_run_writes_nothing() {
     );
 }
 
+fn run_with_path(home: &Path, shell: &str, args: &[&str], path: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_surgechain"))
+        .arg("install")
+        .arg("--state-dir")
+        .arg(home.join("state"))
+        .args(args)
+        .env("HOME", home)
+        .env("SHELL", shell)
+        .env("PATH", path)
+        .env("SURGECHAIN_ALLOW_ROOT", "1")
+        .output()
+        .expect("spawn surgechain install")
+}
+
+/// The 2026-12-28 field report: an older copy earlier on PATH kept running
+/// after a fresh install, so every "fixed" command ran old code. install must
+/// overwrite the winning copy when it can write its directory.
+#[test]
+#[cfg(unix)]
+fn install_overwrites_the_copy_that_shadows_it_on_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path();
+    let shadow = home.join("oldbin");
+    fs::create_dir_all(&shadow).unwrap();
+    let old = shadow.join("surgechain");
+    fs::write(&old, b"stale build").unwrap();
+    fs::set_permissions(&old, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", shadow.display(), std::env::var("PATH").unwrap());
+
+    let out = run_with_path(home, "/bin/zsh", &["--no-path"], &path);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let t = text(&out);
+    assert!(t.contains("earlier on PATH"), "{t}");
+    assert_eq!(
+        fs::read(&old).unwrap(),
+        fs::read(env!("CARGO_BIN_EXE_surgechain")).unwrap(),
+        "the shadowing copy must now hold the new build"
+    );
+}
+
+/// An explicit --dir is respected (no silent redirect), but the shadow is
+/// still reported so the user knows plain `surgechain` runs the old copy.
+#[test]
+#[cfg(unix)]
+fn an_explicit_dir_is_respected_and_the_shadow_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path();
+    let shadow = home.join("oldbin");
+    fs::create_dir_all(&shadow).unwrap();
+    let old = shadow.join("surgechain");
+    fs::write(&old, b"stale build").unwrap();
+    fs::set_permissions(&old, fs::Permissions::from_mode(0o755)).unwrap();
+    let target = home.join("newbin");
+    let path = format!("{}:{}", shadow.display(), std::env::var("PATH").unwrap());
+
+    let out = run_with_path(
+        home,
+        "/bin/zsh",
+        &["--dir", target.to_str().unwrap(), "--no-path"],
+        &path,
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let t = text(&out);
+    assert!(t.contains("KEEP running"), "{t}");
+    assert!(target.join("surgechain").exists(), "{t}");
+    assert_eq!(fs::read(&old).unwrap(), b"stale build", "shadow untouched");
+}
+
 /// Keep the helper honest: the destination resolution must not depend on the
 /// test binary already living in a directory this process can write to.
 #[allow(dead_code)]

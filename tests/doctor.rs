@@ -201,3 +201,30 @@ fn a_state_dir_drift_is_reported_but_a_clean_fresh_tree_is_not() {
         "{plist}"
     );
 }
+
+/// The 2026-12-28 field report: plain `surgechain` ran an older copy earlier
+/// on PATH while the agent had the fresh build. doctor must name the shadow.
+#[test]
+#[cfg(unix)]
+fn doctor_names_the_copy_that_shadows_the_install_on_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path();
+    let shadow = home.join("oldbin");
+    fs::create_dir_all(&shadow).unwrap();
+    let fake = shadow.join("surgechain");
+    fs::write(&fake, b"stale build").unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", shadow.display(), std::env::var("PATH").unwrap());
+
+    let out = Command::new(env!("CARGO_BIN_EXE_surgechain"))
+        .arg("doctor")
+        .env("HOME", home)
+        .env("PATH", &path)
+        .env("SURGECHAIN_ALLOW_ROOT", "1")
+        .output()
+        .expect("spawn surgechain doctor");
+    let t = text(&out);
+    assert!(t.contains("first on PATH"), "{t}");
+    assert!(t.contains(&shadow.display().to_string()), "{t}");
+}
