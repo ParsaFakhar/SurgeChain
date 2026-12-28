@@ -596,9 +596,7 @@ pub fn register_device(mv: &Mullvad, opts: &RegisterOptions) -> Result<Registrat
         let auto = opts.evict.is_none() && opts.auto_evict;
         let target: Option<String> = match &opts.evict {
             Some(t) => Some(t.clone()),
-            None if auto => {
-                auto_evict_target(&devices, opts.keep.as_deref()).map(|d| d.id.clone())
-            }
+            None if auto => auto_evict_target(&devices, opts.keep.as_deref()).map(|d| d.id.clone()),
             None => None,
         };
         let Some(target) = target else {
