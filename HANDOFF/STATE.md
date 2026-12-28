@@ -265,18 +265,28 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     new field debugging round.)
 41. DONE (run 27) — session-start audit above; baseline 296/0 + clippy/fmt
     green; unchecked range was the user's LAST_RUN rewrite only.
-42. IN PROGRESS (files: src/commands/mod.rs, src/surge/mod.rs,
-    tests/surge.rs, tests/relay.rs) — relay/profile robustness (the "not
-    connecting at all" bug). Recovery half landed in 9ef532a (run-27 wip,
-    audited + baseline-green in run 28): write_profile rebuilds from the
-    newest balanced .bak-* backup when the live managed block is
-    unterminated; corrupted file still backed up first, loud warning;
-    no clean backup → the old refuse. Remaining: (a) ATOMICITY — relay
-    AND rotate must rewrite the profile BEFORE saving state (one shared
-    helper), so a failed rewrite never diverges state.json (new relay/
-    session) from the profile (old peer); on failure state stays untouched
-    and the chain on the old relay. (b) TESTS pinning both halves
-    (tests/surge.rs recovery, tests/relay.rs commit ordering).
+42. DONE (run 28; 306 tests green (+10), clippy/fmt clean) — relay/profile
+    robustness (the "not connecting at all" bug), three layers:
+    (a) ATOMICITY — commands::commit_conf_then_state rewrites the profile
+    BEFORE saving state.json; relay AND rotate use it; a failed rewrite
+    leaves state + profile + chain on the old relay/session, and the shim
+    restart happens only after a successful commit.
+    (b) RECOVERY (run-27 wip 9ef532a, audited here) — write_profile rebuilds
+    from the newest balanced .bak-* backup when the live managed block is
+    corrupt; the corrupted file is still backed up first (user edits
+    recoverable), loud warning; no clean backup → the old refuse.
+    (c) TWO DEEPER BUGS the new tests caught, both fixed: (1) a dropped
+    MID-FILE close paired with a later block's close and silently ATE the
+    user's lines between blocks — strip_managed now refuses a nested open,
+    managed_blocks_balanced requires strict open/close alternation (stray
+    close = corruption too); (2) ROOT CAUSE of the field corruption:
+    merge_profile inserted the Rule block INSIDE the WireGuard region
+    appended at EOF on legacy takeover (next_header counted the region's
+    internal [WireGuard mullvad] header as a user section boundary) — the
+    tool itself emitted nested opens; Surge re-saving such a file is the
+    plausible source of the dropped marker. next_header now ignores
+    headers inside managed regions. Files: src/commands/mod.rs,
+    src/surge/mod.rs, tests/surge.rs (+6), tests/relay.rs (new, 4).
 43. TODO — saved account + API fallback for read commands: devices/evict/
     locations load the saved config account (no interactive prompt when
     config has it) and reach the API via the same direct→NodeMaven→Surge
@@ -303,11 +313,13 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 42 (relay/profile robustness — the broken-chain bug, highest value):
-rewrite-before-save atomicity + unterminated-block recovery, with tests.
-Then 43 (saved account + fallback), 44 (Mullvad rotate), 45 (NodeMaven
-routing), 46 (research + Surge checklist), 47 (final write-up). Outstanding
-USER actions: TEST_PLAN I/J/K + the new run-27 steps; credential rotation +
+Slice 43 (saved account + API fallback for devices/evict/locations):
+account_or_ask falls back to state.json then config.json before prompting;
+a shared api_client probes direct → NodeMaven (from state) → Surge 6152
+(cheap probe_api, explicit --api-proxy honored alone); locations reuses
+api_relays + cache. Then 44 (Mullvad rotate), 45 (NodeMaven routing),
+46 (research + Surge checklist), 47 (final write-up). Outstanding USER
+actions: TEST_PLAN I/J/K + the new run-27 steps; credential rotation +
 history purge (security).
 
 ## How to check (fresh sandbox)
@@ -320,7 +332,7 @@ cargo build --release && cargo test --release && cargo clippy --all-targets -- -
 ```
 Run 28: fresh sandbox — toolchain reinstalled via rustup (stable 1.101.0);
 baseline green on the unchecked tree (296/0, clippy/fmt clean) before any
-change. Run 27: baseline green at session start (296 tests / 0 failed,
+change. Slice 42 landed: 306/0 (+10), clippy/fmt clean. Run 27: baseline green at session start (296 tests / 0 failed,
 clippy/fmt clean, stable 1.101.0); unchecked range was the user's LAST_RUN
 field transcript only. cc + pgrep + toolchain already present from run 26.
 Run 26: baseline 296/0 green; unchecked range was slice-40 docs + the
@@ -339,6 +351,17 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
 ## Notes
 
+- Run 28, slice-42 root cause chain (confirmed by tests, probable in the
+  field): legacy takeover emitted NESTED managed opens (Rule block inside
+  the WireGuard region) → Surge re-saved/mangled the file → a closing
+  marker dropped → old strip either dead-ended ("unterminated", the field
+  error) or silently swallowed user lines (mid-file drop) → relay had
+  already saved state.json, so the shim restarted onto a relay the profile
+  did not have → "not connecting at all". Fixed at all three layers
+  (emit strictly alternating blocks; refuse/recover on corruption;
+  rewrite-before-save). The field profile itself is still corrupt on the
+  user's Mac: the next relay/doctor --fix recovers it from the newest
+  clean .bak-* automatically (TEST_PLAN step L will rehearse this).
 - Run 25, toolchain gotcha: `Ipv4Addr::is_shared` (100.64/10) is STILL
   unstable on stable 1.101.0 (E0658, feature `ip`) — is_reserved checks
   CGNAT manually (`octets()[0]==100 && (octets()[1]&0xc0)==0x40`). The
