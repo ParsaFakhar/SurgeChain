@@ -5,6 +5,60 @@ refer to `HANDOFF/AUDIT.md`.︌︌ Items are labelled **bugfix** (demonstrable d
 in the Python code),︌︌ **improvement** (no demonstrable bug),‬‬ or **semantic
 change** (behaviour deliberately different,︋︋ per the task's requirements).‬‬
 
+## Run 20–23 — connect-timeout fixes, deep network probe, shim late-bind, device-slot auto-evict (`2.3.0`)
+
+The 2026-12-26 field failure: direct `api.mullvad.net` died with
+`client error (Connect): tcp connect error: Operation timed out (os error
+60)` — a TCP CONNECT timeout, not the old body-read timeout — and the
+NodeMaven retry died in the SEND phase, which nothing retried. Plus the
+LAST_RUN demand: a full 5-device account must register the new device by
+itself. Crate version unchanged (`2.3.0`); behavior/robustness fixes.
+
+- **research (slice 31, SOURCES.md):** `api.mullvad.net` = ONE A record,
+  TTL 60 s, NO AAAA (three views agree) → broken-IPv6 out for this host;
+  the API honors `Range: bytes=0-0` → 206 + 1 byte (a cheap probe);
+  macOS blackholes a SYN for ~75 s → os error 60; reqwest `is_timeout()`
+  is TRUE for OS connect timeouts (the old retry arm skipped them);
+  Mullvad official: restrictive countries block by IP-list + DPI, the API
+  itself may be blocked. Which mechanism hits the user's Mac: UNVERIFIED
+  until TEST_PLAN I runs there.
+- **bugfix (slice 32):** `net::build` sets `connect_timeout(10 s)` — a
+  blackholed IP fails fast and the next address is tried instead of a
+  ~75 s stall; `send_text` retries a GET's SEND-phase timeout once (writes
+  are still never retried on timeout); `Mullvad::probe_api` (Range
+  bytes=0-0, no retry, non-2xx reported not errored) replaces the full
+  relay-list GET in `doctor --network` routes — seconds, not 90 s.
+- **feature (slice 33):** `doctor --network` deep probe
+  (`src/net/health.rs`): trusted DoH view (NodeMaven first, then direct),
+  system-vs-trusted answer comparison, per-candidate TCP probe (IPv4/IPv6
+  labeled) + forced-IP HTTPS (`.resolve`, Range), phase classification
+  (dns/connect/tls/headers/body), and a verdict: Works / PoisonedDns /
+  IpBlocked / HttpBlocked(status) / Filtered(phase) / NoDns / Unknown.
+  RUNBOOK §10e has the table. Sandbox-proven: honest → Works; hosts
+  poisoning → PoisonedDns with the trusted IP probed OK.
+- **bugfix (slice 34):** `report_shim` slept a fixed 700 ms and checked the
+  shim port ONCE — a slow bind read as "did not stay up" (the transcript's
+  double restart). Now `poll_until` polls up to 5 s in 100 ms steps; the ok
+  line says "took N.N s to bind" when it waited ≥1 s; the failure line says
+  "NOT listening after 5 s".
+- **semantic change (slice 36, LAST_RUN demand 2026-12-26):** on a full
+  5-device account `setup` now frees a slot AUTOMATICALLY — it deletes the
+  NEWEST device that is NOT the one state.json points at (`keep`, matched
+  by id or name; dated before undated, id tie-break), with a loud warning,
+  then creates the new device. This reverses audit A7/A8's "eviction is
+  NEVER automatic" FOR SETUP ONLY, per the user's explicit demand (the
+  user pasted the intended design into LAST_RUN.md). Guardrails:
+  `--no-auto-evict` restores the refuse; explicit `--evict <id> --yes`
+  still wins; `RegisterOptions::default()` stays safe (no auto-evict);
+  create 400/409/429 never triggers a second eviction round. RUNBOOK §11h.
+- **docs (slice 35):** RUNBOOK §10e/§11h, TEST_PLAN steps I/J, SOURCES
+  rows, FINAL.md rewritten for runs 20–23.
+- Tests: suite 247 → 255 (slice 32 +8) → 274 (slice 33 +19) → 278 (slice
+  34 +4) → 288 (slice 36 +10). Run-23 checks on Linux (stable 1.101.0):
+  release build OK, 288 passed / 0 failed, clippy `-D warnings` clean,
+  rustfmt clean. No binary deliverable — the user builds on macOS
+  (commands in the final chat reply; TEST_PLAN C/D).
+
 ## Run 16–18 — hostile-network API robustness, honest GUI detection, opt-in DNS fallback (`2.3.0`)
 
 Three field problems from the 2026-12-25 transcript (HANDOFF/LAST_RUN.md):
