@@ -287,12 +287,13 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     plausible source of the dropped marker. next_header now ignores
     headers inside managed regions. Files: src/commands/mod.rs,
     src/surge/mod.rs, tests/surge.rs (+6), tests/relay.rs (new, 4).
-43. TODO — saved account + API fallback for read commands: devices/evict/
-    locations load the saved config account (no interactive prompt when
-    config has it) and reach the API via the same direct→NodeMaven→Surge
-    fallback as setup/relay (no bare direct dial that dies on a hijacked
-    resolver). User: "remove the asking for mullvad number". Files:
-    src/commands/mod.rs (account_or_ask/devices/evict/locations), tests.
+43. IN PROGRESS (files: src/commands/mod.rs, tests/devices.rs new, unit
+    tests in commands/mod.rs) — saved account + API fallback for read
+    commands: account_or_ask falls back to state.json then config.json
+    before prompting; devices/evict get api_client (cheap probe_api per
+    route: direct → NodeMaven from state → Surge 6152; explicit
+    --api-proxy honored alone); locations reuses api_relays + cache.
+    User: "remove the asking for mullvad number".
 44. TODO — Mullvad server rotation: pick ANOTHER server in the SAME
     location (e.g. a different Norway/Oslo relay), with an optional
     country/location change; reuse the relay plumbing + cache. Files:
