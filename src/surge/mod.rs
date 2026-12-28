@@ -271,14 +271,25 @@ fn section_name(line: &str) -> Option<String> {
     }
 }
 
+/// The next USER section header. Headers inside a managed region do not
+/// count: when a region was just appended at EOF (the WireGuard section),
+/// its internal header must not bound a user section's span — inserting
+/// there would nest one managed block inside another, and Surge re-saving
+/// such a file is how a closing marker gets dropped (field report
+/// 2026-12-28).
 fn next_header(lines: &[String], from: usize) -> usize {
-    lines
-        .iter()
-        .enumerate()
-        .skip(from)
-        .find(|(_, l)| section_name(l).is_some())
-        .map(|(i, _)| i)
-        .unwrap_or(lines.len())
+    let mut in_block = false;
+    for (i, l) in lines.iter().enumerate().skip(from) {
+        let t = l.trim();
+        if t == MARKER_OPEN {
+            in_block = true;
+        } else if t == MARKER_CLOSE {
+            in_block = false;
+        } else if !in_block && section_name(l).is_some() {
+            return i;
+        }
+    }
+    lines.len()
 }
 
 /// (header index, exclusive end) of the first section with this name.

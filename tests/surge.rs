@@ -394,6 +394,27 @@ fn unterminated_live_block_rebuilds_from_the_newest_clean_backup() {
 }
 
 #[test]
+fn legacy_takeover_output_has_strictly_alternating_markers() {
+    // Regression: the Rule block used to be inserted INSIDE the WireGuard
+    // region appended at EOF (next_header counted the region's internal
+    // header), producing nested opens that Surge could mangle on save.
+    let legacy = include_str!("../legacy/Test.conf");
+    let out = merge_profile(legacy, &params()).unwrap();
+    let mut in_block = false;
+    for l in out.lines() {
+        let t = l.trim();
+        if t == MARKER_OPEN {
+            assert!(!in_block, "nested managed open:\n{out}");
+            in_block = true;
+        } else if t == MARKER_CLOSE {
+            assert!(in_block, "stray managed close:\n{out}");
+            in_block = false;
+        }
+    }
+    assert!(!in_block, "unterminated managed block:\n{out}");
+}
+
+#[test]
 fn a_missing_mid_file_close_is_refused_not_swallowed() {
     // The first block's close is dropped; a later block's close would
     // "balance" the raw marker count. Merging must refuse, never silently
