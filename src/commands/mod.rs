@@ -749,9 +749,10 @@ fn doctor(a: DoctorArgs) -> Result<i32> {
 }
 
 /// Print resolvers, the two names that matter, and two literal-IP probes.
-/// Returns "api.mullvad.net resolves" and "the NodeMaven gateway resolves":
-/// everything else in the chain is downstream of those two answers.
-fn print_network_layers() -> (bool, bool) {
+/// Returns the api.mullvad.net answer (the deep probe reuses its addresses)
+/// and "the NodeMaven gateway resolves": everything else in the chain is
+/// downstream of those two answers.
+fn print_network_layers() -> (crate::net::health::Resolved, bool) {
     let rs = crate::net::health::resolvers();
     if rs.is_empty() {
         log::info("  resolvers: (none found)");
@@ -770,8 +771,299 @@ fn print_network_layers() -> (bool, bool) {
             Err(e) => log::warn(format!("  TCP {ip}:{port:<4}  fail {e}")),
         }
     }
-    (api.ok(), nm.ok())
+    (api, nm.ok())
 }
+
+/// The trusted view of api.mullvad.net: what a DoH resolver says, asked
+/// through NodeMaven when credentials exist (socks5h — it resolves remotely,
+/// so a poisoned LOCAL resolver cannot lie to it) and directly otherwise.
+struct TrustedView {
+    /// "NodeMaven" or "direct" — where the answer came from.
+    via: &'static str,
+    addrs: Vec<IpAddr>,
+    ttl: Option<u32>,
+    /// Why there is no answer, when `addrs` is empty.
+    error: Option<String>,
+    /// Something worth saying about the route that failed first.
+    note: Option<String>,
+}
+
+fn doh_pair(
+    proxy_url: Option<&str>,
+) -> std::result::Result<(crate::net::health::DohAnswer, crate::net::health::DohAnswer), String>
+{
+    use crate::net::health::{doh_query, DohKind, API_HOST, DOH_ENDPOINT};
+    let client = crate::net::client(proxy_url, Duration::from_secs(20)).map_err(|e| e.to_string())?;
+    let a = doh_query(&client, DOH_ENDPOINT, API_HOST, DohKind::A);
+    if let Some(e) = &a.error {
+        return Err(e.clone());
+    }
+    let aaaa = doh_query(&client, DOH_ENDPOINT, API_HOST, DohKind::Aaaa);
+    Ok((a, aaaa))
+}
+
+fn trusted_doh_view(cfg: &config::Config) -> TrustedView {
+    let mut note: Option<String> = None;
+    if let (Some(base), Some(pass)) = (cfg.nm_user.clone(), cfg.nm_pass.clone()) {
+        if let Ok(url) = nm_proxy_url(
+            &base,
+            &pass,
+            crate::NODEMAVEN_HOST,
+            crate::NODEMAVEN_SOCKS_PORT,
+        ) {
+            match doh_pair(Some(&url)) {
+                Ok((a, aaaa)) => {
+                    let mut addrs = a.addrs.clone();
+                    addrs.extend(aaaa.addrs.clone());
+                    return TrustedView {
+                        via: "NodeMaven",
+                        addrs,
+                        ttl: a.ttl.or(aaaa.ttl),
+                        error: None,
+                        note: None,
+                    };
+                }
+                Err(e) => note = Some(format!("through NodeMaven: {e}")),
+            }
+        }
+    }
+    match doh_pair(None) {
+        Ok((a, aaaa)) => {
+            let mut addrs = a.addrs.clone();
+            addrs.extend(aaaa.addrs.clone());
+            TrustedView {
+                via: "direct",
+                addrs,
+                ttl: a.ttl.or(aaaa.ttl),
+                error: None,
+                note,
+            }
+        }
+        Err(e) => TrustedView {
+            via: "direct",
+            addrs: Vec::new(),
+            ttl: None,
+            error: Some(match note {
+                Some(n) => format!("{n}; then {e}"),
+                None => e,
+            }),
+            note: None,
+        },
+    }
+}
+
+/// Deep probe (slice 33): three views that can disagree about
+/// api.mullvad.net — the system resolver, a trusted DoH resolver, and an
+/// HTTPS probe forced onto each IPv4 candidate (reqwest `.resolve()` keeps
+/// the TLS name and the Host header, so only the address changes). The field
+/// error of 2026-12-26 (`tcp connect error: Operation timed out (os error
+/// 60)`) fits a poisoned answer, an IP block and an SNI filter equally; only
+/// these three lines together say which one it is. Writes nothing.
+fn deep_probe(cfg: &config::Config, api: &crate::net::health::Resolved) {
+    use crate::net::health::{
+        forced_ip_probe, verdict, AddrReport, Family, Verdict, API_HOST, HTTPS_PROBE_TIMEOUT,
+        TCP_PROBE_TIMEOUT,
+    };
+
+    log::step("deep probe: is the answer honest, and does the address open?");
+    let trusted = trusted_doh_view(cfg);
+    let system: Vec<IpAddr> = api.addrs.clone();
+
+    // The system answer, family by family: a broken IPv6 path looks exactly
+    // like a poisoned name until the two are told apart.
+    let (v4, v6) = crate::net::health::split_by_family(&system);
+    log::info(format!(
+        "  system answer: {}{}",
+        if v4.is_empty() {
+            "no IPv4".to_string()
+        } else {
+            format!(
+                "{} v4 ({})",
+                v4.len(),
+                v4.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ")
+            )
+        },
+        if v6.is_empty() {
+            " · no AAAA".to_string()
+        } else {
+            format!(
+                " · {} v6 ({})",
+                v6.len(),
+                v6.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ")
+            )
+        }
+    ));
+
+    match (&trusted.error, trusted.addrs.is_empty()) {
+        (Some(e), _) => log::warn(format!(
+            "  trusted DoH view: unavailable ({e}) — cannot tell a poisoned answer from a block"
+        )),
+        (None, false) => {
+            let agree = crate::net::health::answers_match(&system, &trusted.addrs);
+            let line = format!(
+                "  trusted DoH ({}): {} (TTL {}) — {}",
+                trusted.via,
+                trusted
+                    .addrs
+                    .iter()
+                    .map(|a| a.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                trusted
+                    .ttl
+                    .map(|t| t.to_string())
+                    .unwrap_or_else(|| "?".into()),
+                if agree {
+                    "same answer as the system".to_string()
+                } else {
+                    format!(
+                        "DIFFERENT from the system answer {}",
+                        if system.is_empty() {
+                            "(none)".to_string()
+                        } else {
+                            system
+                                .iter()
+                                .map(|a| a.to_string())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        }
+                    )
+                }
+            );
+            if agree {
+                log::info(line);
+            } else {
+                log::warn(line);
+            }
+        }
+        (None, true) => log::warn(format!(
+            "  trusted DoH ({}): the name has no A/AAAA record there either",
+            trusted.via
+        )),
+    }
+    if let Some(n) = &trusted.note {
+        log::info(format!("  (the first trusted route failed: {n})"));
+    }
+
+    // Candidates: the system's addresses and any trusted address the system
+    // does not have — the one that would work if the system answer is the lie.
+    let mut cands: Vec<(IpAddr, bool, bool)> = Vec::new();
+    for ip in &system {
+        cands.push((*ip, true, trusted.addrs.contains(ip)));
+    }
+    for ip in &trusted.addrs {
+        if !cands.iter().any(|(a, _, _)| a == ip) {
+            cands.push((*ip, false, true));
+        }
+    }
+
+    let mut reports: Vec<AddrReport> = Vec::new();
+    for (ip, in_system, in_trusted) in cands {
+        let tcp = crate::net::health::tcp_ok(&ip.to_string(), 443, TCP_PROBE_TIMEOUT);
+        let https = if ip.is_ipv4() {
+            Some(forced_ip_probe(ip, 443, HTTPS_PROBE_TIMEOUT))
+        } else {
+            None
+        };
+        let from = match (in_system, in_trusted) {
+            (true, true) => "system+DoH",
+            (true, false) => "system",
+            _ => "DoH only",
+        };
+        let tcp_s = match &tcp {
+            Ok(ms) => format!("ok {ms:>6} ms"),
+            Err(e) => format!("fail  {e}"),
+        };
+        let https_s = match &https {
+            Some(h) => h.summary(),
+            None => "skipped (IPv6 — the forced probe is IPv4-only)".to_string(),
+        };
+        if tcp.is_ok() && https.as_ref().is_some_and(|h| h.ok()) {
+            log::ok(format!(
+                "  {} {ip:<15} {from:<11} TCP {tcp_s}  HTTPS {https_s}",
+                Family::of(&ip).label()
+            ));
+        } else {
+            log::warn(format!(
+                "  {} {ip:<15} {from:<11} TCP {tcp_s}  HTTPS {https_s}",
+                Family::of(&ip).label()
+            ));
+        }
+        reports.push(AddrReport {
+            ip,
+            in_system,
+            in_trusted,
+            tcp,
+            https,
+        });
+    }
+
+    let v = verdict(
+        &system,
+        if trusted.addrs.is_empty() {
+            None
+        } else {
+            Some(&trusted.addrs)
+        },
+        &reports,
+    );
+    match v {
+        Verdict::Works => {
+            log::ok(format!(
+                "  verdict: the answer is honest and {} answers directly — DNS and the direct path to {API_HOST} work",
+                system.first().map(|a| a.to_string()).unwrap_or_default()
+            ));
+            log::info("  any remaining failure is not this network: check the account, the credentials and Surge");
+        }
+        Verdict::PoisonedDns => {
+            log::error("  verdict: POISONED DNS — the system answer does not match the trusted one and does not work");
+            log::error("  the name is answered by someone else (poisoning or a stale cache); do not trust it");
+            log::info("  next: give the API a path that resolves remotely — `setup` already retries");
+            log::info("        through NodeMaven when --nm-user/--nm-pass are given, or pass");
+            log::info("        --api-proxy 'socks5h://<proxy-user>:<proxy-pass>@gate.nodemaven.com:1080'");
+        }
+        Verdict::IpBlocked => {
+            log::error("  verdict: IP BLOCK — the address is the right one, the TCP connect never opens");
+            log::error("  this network blackholes api.mullvad.net's IP (IP-list blocking is how Mullvad is filtered)");
+            log::info("  next: reach the API through NodeMaven (`setup` retries through it by itself)");
+            log::info("        or --api-proxy http://127.0.0.1:6152 via Surge, or change network");
+        }
+        Verdict::HttpBlocked(s) => {
+            log::error(format!(
+                "  verdict: BLOCK PAGE — TCP and TLS work, but the API answered HTTP {s}, not a relay list"
+            ));
+            log::info("  a captive portal or a filtering middlebox is answering in its place");
+            log::info("  next: log in to the network's portal, or reach the API through NodeMaven");
+        }
+        Verdict::Filtered(phase) => {
+            let what = match phase {
+                crate::net::health::Phase::Tls => {
+                    "the TLS handshake dies after the connect — filtering on the name (SNI/DPI) or an intercepting certificate"
+                }
+                crate::net::health::Phase::Headers => {
+                    "TCP and TLS complete, the response never comes — filtered after the handshake"
+                }
+                crate::net::health::Phase::Body => {
+                    "the answer starts and is cut off — filtered mid-response"
+                }
+                _ => "the request dies after the TCP connect",
+            };
+            log::error(format!(
+                "  verdict: FILTERED AFTER CONNECT — {what} (phase: {})",
+                phase.label()
+            ));
+            log::info("  next: an IP change does not help here; use the NodeMaven route");
+            log::info("        (`setup` retries through it by itself) or --api-proxy");
+        }
+        Verdict::NoDns => {
+            log::error("  verdict: api.mullvad.net does not resolve here — no address to probe");
+        }
+        Verdict::Unknown => {
+            log::warn("  verdict: no IPv4 HTTPS result to judge (an AAAA-only answer; the forced probe is IPv4-only)");
+        }
+    }
+}
+
 
 /// `doctor --network`: try every route to api.mullvad.net and print the whole
 /// error of each, in order, with timings. On a filtering network the question
@@ -786,7 +1078,8 @@ fn api_paths(dir: &std::path::Path, api_proxy: Option<&str>, account: Option<&st
         cfg.location.as_deref().unwrap_or("-"),
         cfg.isp.as_deref().unwrap_or("-")
     ));
-    let (api_dns, nm_dns) = print_network_layers();
+    let (api_resolved, nm_dns) = print_network_layers();
+    let api_dns = api_resolved.ok();
     log::info(format!(
         "  Mullvad app: {}",
         if mullvad_app_running() {
@@ -861,6 +1154,10 @@ fn api_paths(dir: &std::path::Path, api_proxy: Option<&str>, account: Option<&st
     }
 
     log::info("");
+    if api_dns {
+        deep_probe(&cfg, &api_resolved);
+        log::info("");
+    }
     if !api_dns && !nm_dns {
         log::error("  verdict: this Mac has no working DNS - no route can succeed, and the");
         log::error("  API is not the problem. Wait until a name resolves (Mullvad app:");
