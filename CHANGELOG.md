@@ -5,6 +5,56 @@ refer to `HANDOFF/AUDIT.md`.︌︌ Items are labelled **bugfix** (demonstrable d
 in the Python code),︌︌ **improvement** (no demonstrable bug),‬‬ or **semantic
 change** (behaviour deliberately different,︋︋ per the task's requirements).‬‬
 
+## Run 24–25 — install defeats PATH shadowing, reserved-answer hijack verdict (`2.3.0`)
+
+The 2026-12-28 field transcript ("still the same old issue") had two root
+causes, both confirmed from git + code in the run-24/25 audits: plain
+`surgechain` ran an OLDER copy earlier on PATH (so none of the run-20–23
+fixes ever executed in doctor/setup/verify), and the system resolver
+answered `api.mullvad.net` with **10.10.34.36** — an RFC1918 private address,
+i.e. a hijacked answer, not an IP block. Crate version unchanged (`2.3.0`).
+
+- **bugfix (slice 38, run 24):** `install::first_on_path[_in]` finds the
+  FIRST executable `surgechain` on PATH — the copy the shell actually runs.
+  When it shadows the chosen destination, its directory is writable (regular
+  file, not a symlink) and no explicit `--dir` was given, `install`
+  OVERWRITES that winning copy atomically and repoints the LaunchAgent →
+  plain `surgechain` runs the new build with zero manual steps. Otherwise it
+  warns loudly with the exact `rm` / PATH fix and prints the full destination
+  path. `doctor inspect()` prints a shadow note at the TOP (fires even with
+  no plist) naming the winning copy when it differs from both this binary
+  and the agent's; `verify stale_warning()` names the PATH winner and, when
+  the agent's copy is NEWER, advises `<agent> install` instead of a
+  downgrading `doctor --fix`. RUNBOOK §11f.
+- **feature (slice 39, run 25):** `net::health::is_reserved` — the ranges a
+  PUBLIC API name can never legitimately resolve to (RFC1918, loopback,
+  link-local, CGNAT 100.64/10, 0/8, broadcast, TEST-NET; v6 ULA, link-local,
+  loopback, unspecified, 2001:db8::/32). `Resolved::summary` flags such an
+  answer `!! RESERVED/PRIVATE — a hijacked answer, not the real host`;
+  `verdict()` returns `PoisonedDns` for an ALL-reserved system answer with
+  dead TCP **even without a trusted DoH view** (mixed reserved+public stays
+  `IpBlocked`; `Works` still wins first). `deep_probe` prints the hijack
+  explanation + next steps (`grep -i mullvad /etc/hosts`, router/ISP
+  resolver; NodeMaven socks5h resolves remotely and bypasses the hijack)
+  before any probe result, and the PoisonedDns wording covers the
+  no-trusted-view case. RUNBOOK §10e. Sandbox-proven: hosts-poisoning to
+  10.10.34.36 → flagged DNS line + POISONED DNS (trusted 45.83.223.193
+  probed 206); honest answer → no flag, Works.
+- **audit (runs 24–25):** LAST_RUN's "device-in-use check is faulty" claim
+  is NOT reproducible in current code: the device list is a live API GET;
+  with 0 of 5 slots registered setup creates directly (no reuse, no evict);
+  `keep` (state.json) only protects against auto-evict and never assumes a
+  device exists; `--reuse-device` is validated against the live list. The
+  transcript behavior was the old PATH-shadowing binary's. TEST_PLAN K
+  re-checks it live.
+- **docs (slice 40, run 25):** RUNBOOK §10e reserved-answer paragraph +
+  §11f PATH-shadow note; TEST_PLAN step K; SOURCES rows; FINAL.md rewritten
+  for runs 24–25.
+- Tests: 288 → 293 (38) → 296 (39). Run-25 checks on Linux (stable 1.101.0):
+  release build OK, **296 passed / 0 failed**, clippy `-D warnings` clean,
+  rustfmt clean. Toolchain note: `Ipv4Addr::is_shared` is still unstable
+  (E0658) — the CGNAT range is checked manually.
+
 ## Run 20–23 — connect-timeout fixes, deep network probe, shim late-bind, device-slot auto-evict (`2.3.0`)
 
 The 2026-12-26 field failure: direct `api.mullvad.net` died with
