@@ -1,10 +1,11 @@
 # TEST_PLAN — what the Linux sandbox cannot run
 
-Run 23 Linux results (all green, crate 2.3.0, rustc 1.101.0):
-`cargo build --release` OK; `cargo test --release` **288 passed / 0 failed**;
+Run 25 Linux results (all green, crate 2.3.0, rustc 1.101.0):
+`cargo build --release` OK; `cargo test --release` **296 passed / 0 failed**;
 `cargo clippy --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 The shim overflow test passes on a kernel with `tcp_wmem` max 4 MB (24 MB flood).
-(Run 19: 247; run 21: 255; run 22: 274 → 278; run 23: 288.)
+(Run 19: 247; run 21: 255; run 22: 274 → 278; run 23: 288; run 24: 293;
+run 25: 296.)
 
 Everything below needs macOS (launchd, lsof, Surge) or live credentials.
 Run them in order on the Mac; each step says what to expect. The historical
@@ -247,6 +248,57 @@ Variants:
 - the state.json device is NEVER the auto-evict victim, even when it is the
   newest (keep is matched by id).
 
+## K. Run 24–25 fixes on the Mac (PATH shadow, reserved-answer verdict, empty account)
+
+The 2026-12-28 transcript's "still the same old issue" had TWO causes: an
+older `surgechain` earlier on PATH ran pre-fix code, and the system resolver
+answered api.mullvad.net with a private IP (10.10.34.36). Both are now
+handled; these steps prove it on the Mac with the NEW binary.
+
+```bash
+# 1. Build and install so plain `surgechain` IS the new build (slice 38):
+cargo build --release
+./target/release/surgechain install
+command -v surgechain            # must name the copy install just wrote
+surgechain --version             # 2.3.0
+which -a surgechain              # any OTHER copy listed first = still shadowed
+# expect install to say "plain `surgechain` currently runs <old> (earlier on
+# PATH); installing there so the shell picks up this build" when it overwrote
+# a shadowing copy — or a loud rm/PATH warning when it could not.
+surgechain doctor                # no "plain `surgechain` runs …" shadow note
+
+# 2. The reserved-answer verdict (slice 39) on the REAL hijacked resolver:
+surgechain doctor --network
+# expect, when the resolver still answers 10.10.34.36:
+#   DNS api.mullvad.net … !! RESERVED/PRIVATE — a hijacked answer
+#   !! api.mullvad.net resolves to 10.10.34.36 — a private/reserved address …
+#   this is a HIJACKED answer (an /etc/hosts entry or poisoned DNS) …
+#   verdict: POISONED DNS — … no trusted view is needed to see that
+# timing sanity: the dead address fails in ~10 s (connect budget), NOT ~75 s.
+grep -i mullvad /etc/hosts       # a hosts entry? remove it and flush:
+sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+# no hosts entry → the router/ISP resolver is poisoning; the NodeMaven route
+# (socks5h, remote resolution) bypasses it — setup retries through it itself.
+
+# 3. Empty account (LAST_RUN claim: 0 of 5 slots registered):
+surgechain devices               # expect 0 rows (live API list, not state.json)
+surgechain setup --location 'UK' --isp bt \
+  --mullvad-location 'Norway/Oslo' \
+  --conf ~/Library/Application\ Support/Surge/Profiles/Test.conf
+# expect: "Mullvad device slots: 0/5" → registered device '<new>' — NO reuse,
+# NO eviction, nothing deleted. state.json's old device_id only protects
+# against auto-evict; it never makes the code assume a device exists.
+
+# 4. The live measurements the sandbox cannot do (current code, not the old
+#    binary's transcript): does the 753 KB relay fetch through NodeMaven
+#    succeed on that network, and does the verify handshake complete?
+surgechain verify                # [1/3] handshake, [2/3] tunnel DNS, [3/3] NodeMaven
+tail -40 ~/.surgechain/bridge.log
+# bridge.log refusals/timeouts to the relay's 443/80/5001 = relay TCP ports
+# blocked on that network or the relay gone → `surgechain relay
+# --mullvad-location 'Sweden/Gothenburg'` picks another (RUNBOOK §10b).
+```
+
 ## Still unverified after this plan
 
 - Real hostile-network behavior (ISP/DPI filtering) — only the user's network
@@ -265,3 +317,9 @@ Variants:
 - The live DELETE/POST auto-evict sequence against the real Mullvad API (J)
   and the shim late-bind line on real launchd (I) — fake-API/fake-listener
   tests only here.
+- Run 24–25 (K): the install PATH-shadow override on the user's real PATH
+  layout; the reserved-answer verdict against the user's REAL hijacked
+  resolver (the sandbox rehearsal used /etc/hosts, not a poisoning ISP);
+  the empty-account registration against the live API; the current code's
+  NodeMaven relay fetch and verify handshake on that network (the
+  transcript's timeouts were the OLD binary's).
