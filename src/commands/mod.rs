@@ -866,8 +866,8 @@ fn trusted_doh_view(cfg: &config::Config) -> TrustedView {
 /// these three lines together say which one it is. Writes nothing.
 fn deep_probe(cfg: &config::Config, api: &crate::net::health::Resolved) {
     use crate::net::health::{
-        forced_ip_probe, verdict, AddrReport, Family, Verdict, API_HOST, HTTPS_PROBE_TIMEOUT,
-        TCP_PROBE_TIMEOUT,
+        forced_ip_probe, is_reserved, verdict, AddrReport, Family, Verdict, API_HOST,
+        HTTPS_PROBE_TIMEOUT, TCP_PROBE_TIMEOUT,
     };
 
     log::step("deep probe: is the answer honest, and does the address open?");
@@ -905,9 +905,31 @@ fn deep_probe(cfg: &config::Config, api: &crate::net::health::Resolved) {
         }
     ));
 
+    // Slice 39: a public API name can never legitimately resolve to a
+    // private/reserved address — say so decisively, before any probe result.
+    let reserved: Vec<String> = system
+        .iter()
+        .filter(|a| is_reserved(a))
+        .map(|a| a.to_string())
+        .collect();
+    if !reserved.is_empty() {
+        log::error(format!(
+            "  !! {API_HOST} resolves to {} — a private/reserved address; a public API name can never legitimately live there",
+            reserved.join(", ")
+        ));
+        log::error("  this is a HIJACKED answer (an /etc/hosts entry or poisoned DNS), not a block: connecting there blackholes → os error 60");
+        log::info("  next: check `grep -i mullvad /etc/hosts` and the router/ISP resolver; the NodeMaven");
+        log::info("        route resolves remotely (socks5h), so it bypasses this hijack — `setup` retries through it");
+    }
+
     match (&trusted.error, trusted.addrs.is_empty()) {
         (Some(e), _) => log::warn(format!(
-            "  trusted DoH view: unavailable ({e}) — cannot tell a poisoned answer from a block"
+            "  trusted DoH view: unavailable ({e}) — {}",
+            if reserved.is_empty() {
+                "cannot tell a poisoned answer from a block"
+            } else {
+                "the reserved answer above is already decisive"
+            }
         )),
         (None, false) => {
             let agree = crate::net::health::answers_match(&system, &trusted.addrs);
@@ -1027,7 +1049,11 @@ fn deep_probe(cfg: &config::Config, api: &crate::net::health::Resolved) {
             log::info("  any remaining failure is not this network: check the account, the credentials and Surge");
         }
         Verdict::PoisonedDns => {
-            log::error("  verdict: POISONED DNS — the system answer does not match the trusted one and does not work");
+            if !system.is_empty() && system.iter().all(is_reserved) {
+                log::error("  verdict: POISONED DNS — the system answer is a private/reserved address (a hijack) and does not work; no trusted view is needed to see that");
+            } else {
+                log::error("  verdict: POISONED DNS — the system answer does not match the trusted one and does not work");
+            }
             log::error("  the name is answered by someone else (poisoning or a stale cache); do not trust it");
             log::info(
                 "  next: give the API a path that resolves remotely — `setup` already retries",
