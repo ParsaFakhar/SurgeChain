@@ -2123,6 +2123,138 @@ fn config_show(dir: &std::path::Path, a: ConfigShowArgs) -> Result<i32> {
 mod tests {
     use super::*;
 
+    /// The state.json shape tests/relay.rs uses (fake credentials).
+    const STATE_FIXTURE: &str = r#"{
+  "version": "1.0.0",
+  "created": "2026-01-01T00:00:00.000+00:00",
+  "mullvad_account": "1234567890123456",
+  "wireguard": {
+    "private_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+    "public_key": "ICAgICAgICAgICAgICAgICAgICAgICAgICAgICA=",
+    "self_ip": "10.69.122.190",
+    "self_ip_v6": "fc00:bbbb:bbbb:bb01::6:7abd",
+    "dns": "10.64.0.1",
+    "mtu": 1280,
+    "device_id": "dev-id-1",
+    "device_name": "surgechain"
+  },
+  "relay": {
+    "hostname": "no-osl-wg-001",
+    "location": "no-osl",
+    "ipv4": "192.0.2.10",
+    "ipv6": null,
+    "public_key": "ICAgICAgICAgICAgICAgICAgICAgICAgICAgICA=",
+    "tcp_port": 443
+  },
+  "bridge": {
+    "listen_host": "127.0.0.1",
+    "listen_port": 51820,
+    "tcp_ports": [443, 80, 5001],
+    "idle_reconnect": 0.0
+  },
+  "nodemaven": {
+    "base_user": "testuser",
+    "password": "testpass",
+    "username": "testuser-country-no-sid-abcdefghijklm",
+    "sid": "abcdefghijklm",
+    "location": {"country": "no", "region": null, "city": null, "raw": "Norway"},
+    "location_label": "Norway",
+    "host": "gate.nodemaven.com",
+    "port": 1080,
+    "proxy_name": "NodeMaven-NO"
+  },
+  "process_rule": null,
+  "conf_path": null
+}"#;
+
+    fn common_for(dir: &Path) -> crate::cli::CommonArgs {
+        crate::cli::CommonArgs {
+            state_dir: dir.to_str().unwrap().to_string(),
+            api_proxy: None,
+            mullvad_account: None,
+        }
+    }
+
+    fn dir_with(state: Option<&str>, config: Option<&str>) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        if let Some(s) = state {
+            std::fs::write(d.path().join("state.json"), s).unwrap();
+        }
+        if let Some(c) = config {
+            std::fs::write(d.path().join("config.json"), c).unwrap();
+        }
+        d
+    }
+
+    /// Slice 43: the account setup saved is used without prompting. Every
+    /// case here FINDS an account, so `ask` (terminal-only) is never reached.
+    #[test]
+    fn the_account_flag_wins_over_both_saved_files() {
+        let d = dir_with(
+            Some(STATE_FIXTURE),
+            Some(r#"{"mullvad_account":"9999999999999999"}"#),
+        );
+        let mut c = common_for(d.path());
+        c.mullvad_account = Some("1111111111111111".into());
+        assert_eq!(account_or_ask(&c).unwrap(), "1111111111111111");
+    }
+
+    #[test]
+    fn the_state_account_wins_over_config() {
+        let d = dir_with(
+            Some(STATE_FIXTURE),
+            Some(r#"{"mullvad_account":"9999999999999999"}"#),
+        );
+        assert_eq!(
+            account_or_ask(&common_for(d.path())).unwrap(),
+            "1234567890123456"
+        );
+    }
+
+    #[test]
+    fn the_config_account_is_used_when_state_has_none() {
+        let no_account = STATE_FIXTURE.replace(
+            "\"mullvad_account\": \"1234567890123456\"",
+            "\"mullvad_account\": null",
+        );
+        let d = dir_with(
+            Some(&no_account),
+            Some(r#"{"mullvad_account":"9999999999999999"}"#),
+        );
+        assert_eq!(
+            account_or_ask(&common_for(d.path())).unwrap(),
+            "9999999999999999"
+        );
+    }
+
+    #[test]
+    fn nm_proxy_prefers_the_full_state_username() {
+        let d = dir_with(
+            Some(STATE_FIXTURE),
+            Some(r#"{"nm_user":"base","nm_pass":"cfgpass"}"#),
+        );
+        let url = nm_proxy_from_dir(d.path()).unwrap();
+        assert!(url.starts_with("socks5h://"), "{url}");
+        assert!(
+            url.contains("testuser-country-no-sid-abcdefghijklm"),
+            "{url}"
+        );
+    }
+
+    #[test]
+    fn nm_proxy_falls_back_to_the_config_base_login() {
+        let d = dir_with(None, Some(r#"{"nm_user":"base","nm_pass":"cfgpass"}"#));
+        let url = nm_proxy_from_dir(d.path()).unwrap();
+        assert!(url.contains("base:cfgpass@"), "{url}");
+        assert!(url.contains("gate.nodemaven.com:1080"), "{url}");
+    }
+
+    #[test]
+    fn nm_proxy_is_none_without_saved_credentials() {
+        let d = dir_with(None, None);
+        assert!(nm_proxy_from_dir(d.path()).is_none());
+    }
+
     /// The API retry hands NodeMaven's credentials to reqwest as a URL; a
     /// password with `@`/`/`/`:` in it must survive that trip.
     #[test]
