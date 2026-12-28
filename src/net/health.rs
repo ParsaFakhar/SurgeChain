@@ -217,7 +217,8 @@ pub fn is_reserved(ip: &IpAddr) -> bool {
             v4.is_private()
                 || v4.is_loopback()
                 || v4.is_link_local()
-                || v4.is_shared()
+                // 100.64/10 CGNAT; Ipv4Addr::is_shared is still unstable.
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 0x40)
                 || v4.is_unspecified()
                 || v4.is_broadcast()
                 || v4.is_documentation()
