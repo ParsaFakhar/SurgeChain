@@ -150,10 +150,12 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     DoH 200/500 against a local server, phase labels. Live sandbox smoke:
     honest answer → Works; /etc/hosts poisoning to 10.255.255.1 → PoisonedDns
     with the trusted 45.83.223.193 probed OK.
-34. TODO (verify first) — install's post-restart "bridge did not stay up"
-    then immediate second restart (transcript): if the code checks the UDP
-    bind without waiting, add a bounded wait-for-listen (~5 s) before
-    declaring failure. Only if confirmed in src/install.rs / deploy.rs.
+34. IN PROGRESS (run 22; files: src/service.rs, HANDOFF/STATE.md) — install's
+    post-restart "bridge did not stay up" then immediate second restart: the
+    race is CONFIRMED in src/service.rs report_shim (fixed 700 ms sleep, ONE
+    shim_listening check). Replace with a bounded poll (~5 s, 100 ms steps)
+    before declaring failure; unit tests for a late listener and for the
+    budget running out.
 35. TODO — final write-up: RUNBOOK new section (connect-timeout failure
     mode + verdict table), TEST_PLAN step I (macOS deep probe), CHANGELOG
     run 20, SOURCES rows, FINAL/STATE updates; exact pull/build/install/
@@ -168,13 +170,10 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 34 (report_shim bounded poll, race confirmed run 22): in
-src/service.rs `report_shim` (lines ~217-234) sleeps a fixed 700 ms and then
-checks `shim_listening` ONCE; the transcript shows "the bridge did not stay
-up" followed by an immediate second restart that works. Replace the sleep +
-single check with a bounded poll (e.g. every 100 ms up to ~5 s) before
-declaring failure; a unit/integration test that the poll tolerates a shim
-that starts late. Then 35 (docs + reply), 36 (device auto-evict demand).
+Slice 34 (IN PROGRESS, files: src/service.rs): replace `report_shim`'s fixed
+700 ms sleep + single `shim_listening` check with a bounded poll (~5 s,
+100 ms steps) so a shim that is a second late is not reported as dead.
+Then 35 (docs + reply), 36 (device auto-evict demand).
 
 ## How to check (fresh sandbox)
 
