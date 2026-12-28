@@ -432,7 +432,7 @@ verdict:
 | Verdict line | Meaning | Next step |
 |---|---|---|
 | `the answer is honest and … answers directly` | DNS honest, direct path works | the failure is elsewhere: account, credentials, Surge |
-| `POISONED DNS` | system answer ≠ trusted answer and does not work | give the API a remote-resolving path: setup's NodeMaven retry, or `--api-proxy 'socks5h://…'` |
+| `POISONED DNS` | system answer ≠ trusted answer and does not work — OR every system address is private/reserved and TCP is dead (no trusted view needed) | give the API a remote-resolving path: setup's NodeMaven retry, or `--api-proxy 'socks5h://…'`; for a reserved answer also check `/etc/hosts` and the router/ISP resolver |
 | `IP BLOCK` | right address, TCP connect never opens | the network blackholes the API's IP (IP-list blocking); NodeMaven / Surge proxy / change network |
 | `BLOCK PAGE — … HTTP <status>` | TCP + TLS work, but a non-2xx answer | captive portal or filtering middlebox; log in to the portal or use NodeMaven |
 | `FILTERED AFTER CONNECT … (phase: tls)` | connect opens, TLS handshake dies | SNI/DPI filtering or an intercepting certificate; tunnel or proxy |
@@ -440,9 +440,31 @@ verdict:
 | `does not resolve here` | no address to probe | resolver problem first (§11c — often the app's kill switch) |
 | `no IPv4 HTTPS result to judge` | AAAA-only answer; the forced probe is IPv4-only | rare for this host (no AAAA measured) |
 
+**The reserved-answer hijack (run 25).** The 2026-12-28 transcript resolved
+`api.mullvad.net` to **10.10.34.36** — an RFC1918 private address. A public
+API name can never legitimately live in private/reserved space (RFC1918,
+loopback, link-local, CGNAT 100.64/10, TEST-NET, v6 ULA/link-local), so that
+answer is a **hijack**: an `/etc/hosts` entry or a poisoned resolver, not an
+IP block. Connecting there blackholes (~75 s → os error 60 on macOS). Since
+run 25 the deep probe says so decisively:
+
+- the `DNS api.mullvad.net` line itself is flagged
+  `!! RESERVED/PRIVATE — a hijacked answer, not the real host`;
+- the deep probe prints the hijack explanation and the next steps
+  (`grep -i mullvad /etc/hosts`, router/ISP resolver) before any probe;
+- the verdict is `POISONED DNS` for an all-reserved answer with a dead
+  connect **even when the trusted DoH view is unavailable** — no second
+  opinion is needed to know a public name cannot live at 10.x;
+- the NodeMaven route resolves remotely (`socks5h`), so it bypasses the
+  hijacked local resolver entirely; `setup` retries through it by itself.
+
+Proven in the sandbox: hosts-poisoning to 10.10.34.36 → flagged DNS line,
+hijack explanation, trusted 45.83.223.193 probed OK (206), verdict POISONED
+DNS; the honest answer is not flagged and verdicts `Works`.
+
 On a filtered network the verdict is usually `IP BLOCK` or `POISONED DNS`;
 both are answered by the NodeMaven route, which `setup` retries by itself.
-TEST_PLAN step I runs the deep probe on the Mac.
+TEST_PLAN steps I and K run the deep probe on the Mac.
 
 ## 11. Typing the flags once (`surgechain config`)
 
@@ -617,6 +639,29 @@ It only appends a marked block (with a `.zshrc.bak-*` backup) when the directory
 is really missing from `PATH`; if a writable directory already on `PATH`
 (`/usr/local/bin`) is available it installs there and edits no dotfile.
 `surgechain doctor` names this case in its deployment section too.
+
+**PATH shadowing (run 24): "I installed the fix but nothing changed".**
+The 2026-12-28 transcript ran an OLD `~/bin/surgechain` while the fresh
+build sat in `~/.local/bin` — `~/bin` came first on `PATH`, so every
+"fixed" command still executed old code (75 s timeouts, no deep probe,
+verify comparing itself against the agent's newer copy). Since run 24:
+
+- `install` finds the FIRST executable `surgechain` on `PATH` (the copy the
+  shell actually runs). When it shadows the chosen destination, its
+  directory is writable and no explicit `--dir` was given, install
+  OVERWRITES that winning copy (atomically) and repoints the agent — plain
+  `surgechain` runs the new build with zero manual steps;
+- otherwise (explicit `--dir`, not writable, or a symlink) it warns loudly
+  with the exact `rm` / PATH fix and prints the full destination path;
+- `doctor` prints a shadow note at the TOP of its deployment section (even
+  with no plist) naming the winning copy when it differs from both this
+  binary and the agent's;
+- `verify`'s stale-binary warning names the PATH winner and, when the
+  agent's copy is NEWER, advises `<agent-path> install` instead of a
+  `doctor --fix` that would downgrade it.
+
+Check it yourself: `command -v surgechain` (or `which -a surgechain`) must
+name the copy you just installed. TEST_PLAN step K rehearses this.
 
 ### 11g. `am.i.mullvad.net`, macOS DNS, and `--dns-fallback`
 
