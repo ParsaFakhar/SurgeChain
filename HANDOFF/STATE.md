@@ -1,10 +1,38 @@
-# STATE — Run 27
+# STATE — Run 28
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
-## Session-start audit (run 27, confirmed from git + checks)
+## Session-start audit (run 28, confirmed from git + checks)
+
+- Last `done:` = c0148a8 (slice 40). Unchecked range c0148a8..HEAD:
+  27d1849 (user LAST_RUN), e2cee97 (run-27 audit), bbba8e0 (slice-42
+  declaration), 9ef532a (slice-42 CODE: src/surge/mod.rs +61 —
+  write_profile recovery from newest balanced .bak-* backup,
+  managed_blocks_balanced + newest_clean_backup helpers; NO tests yet).
+- Read the 9ef532a diff: recovery logic is complete and coherent (corrupted
+  live file still backed up before overwrite; loud warning; falls back to
+  the old refuse when no clean backup exists). NOT half-written. The
+  missing halves of slice 42: relay/rotate still save state BEFORE
+  rewrite_conf (commands/mod.rs:1287/1291 rotate, 1352/1357 relay —
+  confirmed in code), and no tests pin either behavior.
+- Fresh sandbox: toolchain reinstalled (stable 1.101.0, same as run 27);
+  cc + pgrep present; 8 GB RAM / 4 cores. Baseline green on the UNCHECKED
+  tree BEFORE any change: build OK, 296 tests / 0 failed, clippy -D
+  warnings clean, fmt clean.
+- LAST_RUN.md (524 lines) re-read in full; its demands match slices 42–47
+  below (relay atomicity+recovery, saved-account+fallback, Mullvad rotate,
+  NodeMaven-only-through-Mullvad, Surge DNS/settings research, final).
+  Transcript confirms: `devices` prompted for the account then died on a
+  bare direct dial; `relay --mullvad-location 'Netherlands/Amsterdam'`
+  picked nl-ams-wg-201 then refused on the unterminated block AFTER
+  saving state; Surge DNS check "DNS timeout: 10.64.0.1:53" with
+  near-zero throughput under Chrome load; hotspot 172.20.10.9/
+  172.20.10.1; dscacheutil shows the 10.10.34.35 hijack + a DNS64-looking
+  2001:4188:2:600:10:10:34:35. All names/paths in it are fake per user.
+
+## Run-27 audit + field findings (basis for slices 42–47)
 
 - Last `done:` = c0148a8 (slice 40, PROJECT COMPLETE). Unchecked range
   c0148a8..HEAD = 27d1849 only (user rewrote LAST_RUN.md, +515/-21: a full
@@ -238,14 +266,17 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 41. DONE (run 27) — session-start audit above; baseline 296/0 + clippy/fmt
     green; unchecked range was the user's LAST_RUN rewrite only.
 42. IN PROGRESS (files: src/commands/mod.rs, src/surge/mod.rs,
-    tests/surge.rs, tests/relay.rs) — relay/profile robustness (the "not connecting at all" bug):
-    (a) ATOMICITY — relay must rewrite the profile BEFORE saving state, so
-    a failed rewrite never diverges state.json (new relay) from the profile
-    (old peer); on rewrite failure leave state untouched and the chain on
-    the old relay. (b) RECOVERY — an unterminated managed block must not
-    dead-end relay/doctor --fix: recover from the newest clean backup the
-    tool made (loud warning), or salvage safely. Files: src/commands/mod.rs
-    (relay), src/surge/mod.rs (write_profile/strip_managed recovery), tests.
+    tests/surge.rs, tests/relay.rs) — relay/profile robustness (the "not
+    connecting at all" bug). Recovery half landed in 9ef532a (run-27 wip,
+    audited + baseline-green in run 28): write_profile rebuilds from the
+    newest balanced .bak-* backup when the live managed block is
+    unterminated; corrupted file still backed up first, loud warning;
+    no clean backup → the old refuse. Remaining: (a) ATOMICITY — relay
+    AND rotate must rewrite the profile BEFORE saving state (one shared
+    helper), so a failed rewrite never diverges state.json (new relay/
+    session) from the profile (old peer); on failure state stays untouched
+    and the chain on the old relay. (b) TESTS pinning both halves
+    (tests/surge.rs recovery, tests/relay.rs commit ordering).
 43. TODO — saved account + API fallback for read commands: devices/evict/
     locations load the saved config account (no interactive prompt when
     config has it) and reach the API via the same direct→NodeMaven→Surge
@@ -287,9 +318,11 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
-Run 27: baseline green at session start (296 tests / 0 failed, clippy/fmt
-clean, stable 1.101.0); unchecked range was the user's LAST_RUN field
-transcript only. cc + pgrep + toolchain already present from run 26.
+Run 28: fresh sandbox — toolchain reinstalled via rustup (stable 1.101.0);
+baseline green on the unchecked tree (296/0, clippy/fmt clean) before any
+change. Run 27: baseline green at session start (296 tests / 0 failed,
+clippy/fmt clean, stable 1.101.0); unchecked range was the user's LAST_RUN
+field transcript only. cc + pgrep + toolchain already present from run 26.
 Run 26: baseline 296/0 green; unchecked range was slice-40 docs + the
 user's LAST_RUN paste update. No code changed (docs-only final write-up).
 Run 25: baseline 293/0 green; slice 39 landed: 296 tests / 0 failed (+3),
