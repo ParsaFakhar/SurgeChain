@@ -191,8 +191,10 @@ impl Family {
 /// two families are probed apart (api.mullvad.net has no AAAA, measured
 /// 2026-12-26, so a v6 failure would have to come from somewhere else).
 pub fn split_by_family(addrs: &[IpAddr]) -> (Vec<IpAddr>, Vec<IpAddr>) {
-    (addrs.iter().filter(|a| a.is_ipv4()).copied().collect(),
-     addrs.iter().filter(|a| a.is_ipv6()).copied().collect())
+    (
+        addrs.iter().filter(|a| a.is_ipv4()).copied().collect(),
+        addrs.iter().filter(|a| a.is_ipv6()).copied().collect(),
+    )
 }
 
 /// Record types the trusted view asks for.
@@ -522,12 +524,7 @@ impl HttpsProbe {
 /// stalled" (`client error (Connect)`) from "the response never came" (a
 /// bare timeout). See [`phase_of`].
 pub fn forced_ip_probe(ip: IpAddr, port: u16, timeout: Duration) -> HttpsProbe {
-    forced_ip_probe_with(
-        ip,
-        port,
-        crate::net::CONNECT_TIMEOUT.min(timeout),
-        timeout,
-    )
+    forced_ip_probe_with(ip, port, crate::net::CONNECT_TIMEOUT.min(timeout), timeout)
 }
 
 /// [`forced_ip_probe`] with an explicit connect budget: the tests need the
@@ -690,7 +687,9 @@ pub fn verdict(system: &[IpAddr], trusted: Option<&[IpAddr]>, reports: &[AddrRep
     if https.is_empty() {
         return Verdict::Unknown;
     }
-    if let Some(h) = https.iter().find(|h| matches!(h.status, Some(s) if !(200..300).contains(&s)))
+    if let Some(h) = https
+        .iter()
+        .find(|h| matches!(h.status, Some(s) if !(200..300).contains(&s)))
     {
         return Verdict::HttpBlocked(h.status.unwrap_or(0));
     }
@@ -778,7 +777,10 @@ mod tests {
     #[test]
     fn the_doh_url_carries_the_name_and_the_record_type() {
         let u = doh_url(DOH_ENDPOINT, API_HOST, DohKind::A);
-        assert!(u.starts_with("https://cloudflare-dns.com/dns-query?name=api.mullvad.net"), "{u}");
+        assert!(
+            u.starts_with("https://cloudflare-dns.com/dns-query?name=api.mullvad.net"),
+            "{u}"
+        );
         assert!(u.ends_with("type=A"), "{u}");
         assert!(doh_url("http://127.0.0.1:1/x", API_HOST, DohKind::Aaaa).ends_with("type=AAAA"));
     }
@@ -811,7 +813,9 @@ mod tests {
             Phase::Tls
         );
         assert_eq!(
-            phase_of("dns error: failed to lookup address information: nodename nor servname provided"),
+            phase_of(
+                "dns error: failed to lookup address information: nodename nor servname provided"
+            ),
             Phase::Dns
         );
         assert_eq!(phase_of("something nobody has seen yet"), Phase::Other);
@@ -828,12 +832,22 @@ mod tests {
         }
     }
 
-    fn report(ip: &str, sys: bool, trusted: bool, tcp: bool, https: Option<HttpsProbe>) -> AddrReport {
+    fn report(
+        ip: &str,
+        sys: bool,
+        trusted: bool,
+        tcp: bool,
+        https: Option<HttpsProbe>,
+    ) -> AddrReport {
         AddrReport {
             ip: ip.parse().unwrap(),
             in_system: sys,
             in_trusted: trusted,
-            tcp: if tcp { Ok(170) } else { Err("timed out".into()) },
+            tcp: if tcp {
+                Ok(170)
+            } else {
+                Err("timed out".into())
+            },
             https,
         }
     }
@@ -841,7 +855,13 @@ mod tests {
     #[test]
     fn a_2xx_from_a_system_address_is_works() {
         let system = vec!["45.83.223.193".parse::<IpAddr>().unwrap()];
-        let reports = vec![report("45.83.223.193", true, true, true, Some(probe(Some(206), Phase::Done)))];
+        let reports = vec![report(
+            "45.83.223.193",
+            true,
+            true,
+            true,
+            Some(probe(Some(206), Phase::Done)),
+        )];
         assert_eq!(verdict(&system, Some(&system), &reports), Verdict::Works);
     }
 
@@ -850,22 +870,49 @@ mod tests {
         let system = vec!["10.9.9.9".parse::<IpAddr>().unwrap()];
         let trusted = vec!["45.83.223.193".parse::<IpAddr>().unwrap()];
         let reports = vec![
-            report("10.9.9.9", true, false, false, Some(probe(None, Phase::Connect))),
-            report("45.83.223.193", false, true, true, Some(probe(Some(206), Phase::Done))),
+            report(
+                "10.9.9.9",
+                true,
+                false,
+                false,
+                Some(probe(None, Phase::Connect)),
+            ),
+            report(
+                "45.83.223.193",
+                false,
+                true,
+                true,
+                Some(probe(Some(206), Phase::Done)),
+            ),
         ];
         assert_eq!(
             verdict(&system, Some(&trusted), &reports),
             Verdict::PoisonedDns
         );
         // Disjoint AND nothing worked, system TCP dead -> still the answer is wrong.
-        let dead = vec![report("10.9.9.9", true, false, false, Some(probe(None, Phase::Connect)))];
-        assert_eq!(verdict(&system, Some(&trusted), &dead), Verdict::PoisonedDns);
+        let dead = vec![report(
+            "10.9.9.9",
+            true,
+            false,
+            false,
+            Some(probe(None, Phase::Connect)),
+        )];
+        assert_eq!(
+            verdict(&system, Some(&trusted), &dead),
+            Verdict::PoisonedDns
+        );
     }
 
     #[test]
     fn matching_answers_with_a_dead_connect_are_an_ip_block_not_poisoning() {
         let ips = vec!["45.83.223.193".parse::<IpAddr>().unwrap()];
-        let reports = vec![report("45.83.223.193", true, true, false, Some(probe(None, Phase::Connect)))];
+        let reports = vec![report(
+            "45.83.223.193",
+            true,
+            true,
+            false,
+            Some(probe(None, Phase::Connect)),
+        )];
         assert_eq!(verdict(&ips, Some(&ips), &reports), Verdict::IpBlocked);
         // Without any trusted view the same evidence still says "blocked".
         assert_eq!(verdict(&ips, None, &reports), Verdict::IpBlocked);
@@ -874,17 +921,44 @@ mod tests {
     #[test]
     fn a_live_tcp_with_a_dead_handshake_names_the_deepest_phase() {
         let ips = vec!["45.83.223.193".parse::<IpAddr>().unwrap()];
-        let tls = vec![report("45.83.223.193", true, true, true, Some(probe(None, Phase::Tls)))];
-        assert_eq!(verdict(&ips, Some(&ips), &tls), Verdict::Filtered(Phase::Tls));
-        let headers = vec![report("45.83.223.193", true, true, true, Some(probe(None, Phase::Headers)))];
+        let tls = vec![report(
+            "45.83.223.193",
+            true,
+            true,
+            true,
+            Some(probe(None, Phase::Tls)),
+        )];
+        assert_eq!(
+            verdict(&ips, Some(&ips), &tls),
+            Verdict::Filtered(Phase::Tls)
+        );
+        let headers = vec![report(
+            "45.83.223.193",
+            true,
+            true,
+            true,
+            Some(probe(None, Phase::Headers)),
+        )];
         assert_eq!(
             verdict(&ips, Some(&ips), &headers),
             Verdict::Filtered(Phase::Headers)
         );
         // Two addresses, one deeper than the other: report the deeper one.
         let both = vec![
-            report("45.83.223.193", true, true, true, Some(probe(None, Phase::Headers))),
-            report("45.83.223.194", true, false, true, Some(probe(None, Phase::Tls))),
+            report(
+                "45.83.223.193",
+                true,
+                true,
+                true,
+                Some(probe(None, Phase::Headers)),
+            ),
+            report(
+                "45.83.223.194",
+                true,
+                false,
+                true,
+                Some(probe(None, Phase::Tls)),
+            ),
         ];
         assert_eq!(
             verdict(&ips, Some(&ips), &both),
@@ -895,8 +969,17 @@ mod tests {
     #[test]
     fn a_non_2xx_status_is_a_block_page_not_a_transport_failure() {
         let ips = vec!["45.83.223.193".parse::<IpAddr>().unwrap()];
-        let reports = vec![report("45.83.223.193", true, true, true, Some(probe(Some(403), Phase::Done)))];
-        assert_eq!(verdict(&ips, Some(&ips), &reports), Verdict::HttpBlocked(403));
+        let reports = vec![report(
+            "45.83.223.193",
+            true,
+            true,
+            true,
+            Some(probe(Some(403), Phase::Done)),
+        )];
+        assert_eq!(
+            verdict(&ips, Some(&ips), &reports),
+            Verdict::HttpBlocked(403)
+        );
     }
 
     #[test]
@@ -938,6 +1021,9 @@ mod tests {
             detail: "tcp connect error: Operation timed out".into(),
         };
         let s = dead.summary();
-        assert!(s.contains("connect") && s.contains("Operation timed out"), "{s}");
+        assert!(
+            s.contains("connect") && s.contains("Operation timed out"),
+            "{s}"
+        );
     }
 }

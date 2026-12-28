@@ -14,8 +14,8 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::time::Duration;
 
-use surgechain::net::health::{doh_query, forced_ip_probe_with, phase_of, DohKind, Phase};
 use std::net::IpAddr;
+use surgechain::net::health::{doh_query, forced_ip_probe_with, phase_of, DohKind, Phase};
 
 fn localhost() -> IpAddr {
     "127.0.0.1".parse().unwrap()

@@ -790,10 +790,10 @@ struct TrustedView {
 
 fn doh_pair(
     proxy_url: Option<&str>,
-) -> std::result::Result<(crate::net::health::DohAnswer, crate::net::health::DohAnswer), String>
-{
+) -> std::result::Result<(crate::net::health::DohAnswer, crate::net::health::DohAnswer), String> {
     use crate::net::health::{doh_query, DohKind, API_HOST, DOH_ENDPOINT};
-    let client = crate::net::client(proxy_url, Duration::from_secs(20)).map_err(|e| e.to_string())?;
+    let client =
+        crate::net::client(proxy_url, Duration::from_secs(20)).map_err(|e| e.to_string())?;
     let a = doh_query(&client, DOH_ENDPOINT, API_HOST, DohKind::A);
     if let Some(e) = &a.error {
         return Err(e.clone());
@@ -880,7 +880,10 @@ fn deep_probe(cfg: &config::Config, api: &crate::net::health::Resolved) {
             format!(
                 "{} v4 ({})",
                 v4.len(),
-                v4.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ")
+                v4.iter()
+                    .map(|a| a.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )
         },
         if v6.is_empty() {
@@ -889,7 +892,10 @@ fn deep_probe(cfg: &config::Config, api: &crate::net::health::Resolved) {
             format!(
                 " · {} v6 ({})",
                 v6.len(),
-                v6.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ")
+                v6.iter()
+                    .map(|a| a.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )
         }
     ));
@@ -1018,14 +1024,22 @@ fn deep_probe(cfg: &config::Config, api: &crate::net::health::Resolved) {
         Verdict::PoisonedDns => {
             log::error("  verdict: POISONED DNS — the system answer does not match the trusted one and does not work");
             log::error("  the name is answered by someone else (poisoning or a stale cache); do not trust it");
-            log::info("  next: give the API a path that resolves remotely — `setup` already retries");
+            log::info(
+                "  next: give the API a path that resolves remotely — `setup` already retries",
+            );
             log::info("        through NodeMaven when --nm-user/--nm-pass are given, or pass");
-            log::info("        --api-proxy 'socks5h://<proxy-user>:<proxy-pass>@gate.nodemaven.com:1080'");
+            log::info(
+                "        --api-proxy 'socks5h://<proxy-user>:<proxy-pass>@gate.nodemaven.com:1080'",
+            );
         }
         Verdict::IpBlocked => {
-            log::error("  verdict: IP BLOCK — the address is the right one, the TCP connect never opens");
+            log::error(
+                "  verdict: IP BLOCK — the address is the right one, the TCP connect never opens",
+            );
             log::error("  this network blackholes api.mullvad.net's IP (IP-list blocking is how Mullvad is filtered)");
-            log::info("  next: reach the API through NodeMaven (`setup` retries through it by itself)");
+            log::info(
+                "  next: reach the API through NodeMaven (`setup` retries through it by itself)",
+            );
             log::info("        or --api-proxy http://127.0.0.1:6152 via Surge, or change network");
         }
         Verdict::HttpBlocked(s) => {
@@ -1063,7 +1077,6 @@ fn deep_probe(cfg: &config::Config, api: &crate::net::health::Resolved) {
         }
     }
 }
-
 
 /// `doctor --network`: try every route to api.mullvad.net and print the whole
 /// error of each, in order, with timings. On a filtering network the question
