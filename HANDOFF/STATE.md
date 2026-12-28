@@ -1,73 +1,46 @@
-# STATE — Run 24
+# STATE — Run 25
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
-## Session-start audit (run 24, confirmed from git + checks)
+## Session-start audit (run 25, confirmed from git + checks)
 
-- Last `done:` = 2c94513 (slice 35, PROJECT COMPLETE run 23). Unchecked range
-  2c94513..HEAD = ONLY ed5379b (user rewrote LAST_RUN.md, +271/-123). Only
-  HANDOFF/ changed → nothing to repair. Reopened by the new field transcript
-  (2026-12-28T19:14:50Z, user ZuanZuan, "still the same old issue").
-- Baseline green BEFORE any code change: build OK, 288 tests / 0 failed,
+- Last `done:` = ee0360b (slice 38). Unchecked range ee0360b..HEAD =
+  8662ccc (wip: slice 39 declared IN PROGRESS, STATE-only, `git show --stat`
+  proves no code) + a1023e7 (user rewrote LAST_RUN.md, +12/-262). Only
+  HANDOFF/ changed → nothing to repair. Slice 39 was declared but never
+  implemented (grep: no is_reserved anywhere in src/).
+- Baseline green BEFORE any code change: build OK, 293 tests / 0 failed,
   clippy -D warnings clean, fmt clean (stable 1.101.0). cc + pgrep present;
   rustup installed fresh; 8 GB RAM / 4 cores.
-- CONFIRMED from the transcript data: system DNS answers api.mullvad.net →
-  **10.10.34.36** (RFC1918 private). A public API name can never legitimately
-  resolve there → hijacked/poisoned answer (or a hosts-file entry). The real
-  answer is 45.83.223.193 (SOURCES, run 20). Connecting to 10.10.34.36
-  blackholes → ~75 s → os error 60. This is the direct-route root cause.
-- CONFIRMED from code: net::client ALWAYS sets CONNECT_TIMEOUT=10 s; doctor
-  routes use probe_api (12 s, Range bytes=0-0, no retry); deep_probe prints a
-  "deep probe:" section whenever api DNS resolves. The transcript's doctor
-  shows a 75004 ms direct FULL GET, 90003 ms NodeMaven send timeout, 180411 ms
-  body timeout with "retrying once", and NO deep-probe section → that output
-  CANNOT come from the current code; it is pre-slice-32/33 behavior (runs
-  17–20). Yet the same transcript's `install` prints "took 1.2 s to bind"
-  (slice 34, run 22) → the freshly built ./target/release/surgechain IS
-  current.
-- PROBABLE (strong, two independent signals): plain `surgechain` after
-  install resolves to an OLDER copy earlier on PATH (e.g. ~/bin/surgechain
-  shadowing ~/.local/bin). install::pick_dir prefers the agent's dir /
-  ~/.local/bin and NEVER checks which copy the shell actually finds; no
-  shadow detection exists anywhere (grep confirmed). This explains the old
-  doctor/setup/verify behavior AND verify's "the LaunchAgent runs a different
-  build: ~/.local/bin/surgechain" (the old exe comparing itself to the agent's
-  new copy) AND "still the same old issue" despite the fixes being built.
-- UNVERIFIED here (macOS/live): whether the CURRENT code's relay fetch through
-  NodeMaven succeeds on that network (the transcript timeouts are the OLD
-  binary's); the verify handshake failure / bridge.log refusals+timeouts to
-  141.98.253.165:443/80/5001 (relay TCP ports blocked, or the device gone).
-  TEST_PLAN steps added in slice 40.
-- LAST_RUN/TASK demands → slices: "pinpoint what went wrong / add debug" → 39
-  (decisive private-answer hijack detection); "as little manual checks as
-  possible, make it get running" → 38 (install defeats PATH shadowing
-  automatically; doctor/verify explain it).
+- LAST_RUN (a1023e7) claims audited: (1) "no device/slot out of 5 is
+  registered … the process for checking whether we are using a device is
+  faulty" — NOT reproducible in current code (confirmed by reading
+  register_device + setup wiring): the device list is a LIVE `mv.devices()`
+  GET; with 0 devices it goes straight to create (no reuse, no evict);
+  `keep` (state.json device_id) only PROTECTS against auto-evict, it never
+  assumes the device exists; `--reuse-device` is validated against the live
+  list and falls back to create with a warning. The transcript behavior is
+  the OLD PATH-shadowing binary's (run-24 audit; slice 38 fixes it). No new
+  slice needed; live re-check is a TEST_PLAN step. (2) "credentials are
+  fake, auto-replaced with mock data during push" — user statement,
+  unverified here; the NodeMaven password string still looks real, rotation
+  + history purge remain user actions. (3) The pasted "last thinking" matches
+  git: slice 38 landed (ee0360b), slice 39 cut off at the deep_probe step.
+- Run-24 root causes (confirmed then, still standing): system DNS answers
+  api.mullvad.net → 10.10.34.36 (RFC1918 private) = hijacked answer, real is
+  45.83.223.193; plain `surgechain` ran an OLDER PATH copy (slice 38 defeats
+  it). UNVERIFIED live: current-code NodeMaven relay fetch on that network;
+  bridge.log refusals/timeouts to 141.98.253.165:443/80/5001. TEST_PLAN I/J
+  + run-24 steps still open (user measurements).
 
-## Session-start audit (run 23, confirmed from git + checks)
+## Earlier audits (runs 20–23, compressed; details in SOURCES/FINAL/CHANGELOG)
 
-- Last `done:` = 10daf19 (slice 34, 278 tests). Unchecked range 10daf19..HEAD
-  = cc07d8f (STATE-only: slice 36 declared IN PROGRESS, NO code — `git show
-  --stat` proves it) + 47a77d3 (user replaced LAST_RUN.md). Only HANDOFF/
-  changed → nothing to repair.
-- LAST_RUN.md quotes the cut-off session's edits to src/mullvad/mod.rs
-  (RegisterOptions.auto_evict/keep, auto_evict_target, full-slot branch).
-  CONFIRMED absent from the code (grep: no auto_evict anywhere in src/ or
-  tests/). Those edits were chat-only and lost; slice 36 is
-  declared-but-unimplemented. Implementing this run with that same design —
-  the user pasted it into LAST_RUN, which settles the A7/A8 conflict in
-  favor of auto-evict-by-default for `setup` with a `--no-auto-evict` opt-out.
-- Order demand re-verified in code: NodeMaven preflight (commands/mod.rs
-  ~450) → relay list (~483, before any device call) → register_device
-  (devices → me → reuse → evict → create). A full account currently errors
-  with nothing registered; slice 36 makes it free a slot and register.
-- Baseline green BEFORE any code change: build OK, 278 tests / 0 failed,
-  clippy -D warnings clean, fmt clean (stable 1.101.0). This sandbox already
-  had cc + pgrep; rustup installed fresh. 8 GB RAM / 4 cores (no OOM caveat
-  this run).
-
-## Earlier audits (runs 20–22, compressed; details in SOURCES/FINAL/CHANGELOG)
+- Run 23: unchecked range HANDOFF-only (slice 36 declared, no code; user
+  LAST_RUN pasted the lost auto-evict design, settling A7/A8 in favor of
+  auto-evict-by-default for setup with --no-auto-evict). Baseline 278/0
+  green. Slice 36 implemented that design (288/0).
 
 - Run 22: unchecked range was HANDOFF-only (slice 33 declared, no code).
   Baseline 255/0 green. Sandbox needs `apt-get install -y procps` (pgrep) +
@@ -226,27 +199,31 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
-Run 24: baseline green at session start (288 tests / 0 failed, clippy/fmt
-clean, stable 1.101.0); unchecked range was the user's LAST_RUN rewrite only.
-cc + pgrep already present; only rustup needed installing. Slice 38 landed:
-293 tests / 0 failed (+5), clippy/fmt clean.
-Run 23: baseline green at session start (278 tests / 0 failed, clippy/fmt
-clean, stable 1.101.0); unchecked range was HANDOFF-only (slice 36 declared,
-no code). cc + pgrep already present; only rustup needed installing.
-Run 22: baseline green at session start (255 tests / 0 failed, clippy/fmt
-clean, stable 1.101.0); unchecked range was HANDOFF-only. Sandbox needs
-`apt-get install -y procps` (pgrep) AND a C linker (`build-essential`), else
-one Linux-only test fails and rustc has no `cc`. Run 21: baseline re-run green at session start (247 tests / 0 failed,
-clippy/fmt clean, stable 1.101.0); unchecked range was a STATE-only slice-32
-declaration (no code), nothing to repair. Slice 32 landed: 255 tests / 0
-failed (+8), clippy/fmt clean. Run 20 re-ran the baseline green; run 19
-verified the docs-only range; run 18 passed the --dns-fallback on/off dry-run
-smoke AND the config init/show/bare-setup workflow.
+Run 25: baseline green at session start (293 tests / 0 failed, clippy/fmt
+clean, stable 1.101.0); unchecked range was HANDOFF-only (slice 39 declared,
+no code + user LAST_RUN rewrite). cc + pgrep already present; only rustup
+needed installing.
+Run 24: baseline 288/0 green; slice 38 landed: 293/0 (+5), clippy/fmt clean.
+Run 23: baseline 278/0 green; slice 36 landed: 288/0 (+10).
+Run 22: baseline 255/0 green. Sandbox needs `apt-get install -y procps`
+(pgrep) AND a C linker (`build-essential`) if missing, else one Linux-only
+test fails and rustc has no `cc`. 1 GB RAM sandboxes: release builds can OOM
+silently — re-run or CARGO_BUILD_JOBS=1. Runs 18–21: baselines re-run green
+at each session start; slice 32 landed 255/0 (+8).
 macOS-only behavior (launchd, pgrep against real Mullvad, Surge, live
 filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
 ## Notes
 
+- Run 25: LAST_RUN's device-check claim audited (see run-25 audit) — current
+  code is correct for an empty account; no slice needed. Slice 39 design
+  (from the cut-off session's wip commit): net::health::is_reserved (an
+  address a PUBLIC API name can never legitimately resolve to: RFC1918,
+  loopback, link-local, CGNAT, unspecified/broadcast, TEST-NET; v6 ULA/
+  link-local/loopback/doc), Resolved::summary flags it, verdict() returns
+  PoisonedDns for an ALL-reserved system answer with dead TCP even with NO
+  trusted DoH view, deep_probe prints the hijack explanation + next steps
+  (/etc/hosts check, NodeMaven socks5h bypasses local DNS).
 - Run 24, root cause of "still the same old issue": the user's checkout IS
   current (the build prints slice-34 lines) but plain `surgechain` runs an
   OLDER copy earlier on PATH. The fixes (connect_timeout, send retry, deep
@@ -278,19 +255,6 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
   build. Verified end to end in the sandbox: honest answer → deep probe says
   Works; /etc/hosts api.mullvad.net → 10.255.255.1 → PoisonedDns, with the
   trusted 45.83.223.193 probed and answering 206 (restored /etc/hosts after).
-- Run 22, design conflict / question for the user: LAST_RUN demands automatic
-  eviction when the 5 Mullvad device slots are full, but audit A7/A8 (ruling
-  in mullvad/mod.rs) says eviction is NEVER automatic — only `--evict <id>
-  --yes`. Slice 36 has to pick: (a) auto-evict the OLDEST device (lowest
-  created/owned hint) when full, opt out with `--no-auto-evict`; (b) keep
-  manual and only improve the message. "the latest should automatically get
-  kicked out" is ambiguous (newest created? newest unused?). Proposed default
-  for slice 36: evict the most recently created NON-current device (the one a
-  previous surgechain run left behind), log it loudly, keep `--no-auto-evict`.
-  Do not implement until slice 33-35 are done. Also "make sure the order is
-  right": setup checks NodeMaven creds BEFORE any device call (confirmed in
-  the transcript order), but a full-account failure currently leaves nothing
-  registered — verify in slice 36.
 - Run 19: the previous session's TEST_PLAN.md edits were LOST (claimed in
   chat, never committed/pushed) — git is the evidence, chat is not. The
   repair is slice 29 step 1. dscacheutil -q host -a name syntax confirmed
