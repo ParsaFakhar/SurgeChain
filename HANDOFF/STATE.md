@@ -201,7 +201,8 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     NEWER, advises `<agent> install` instead of a downgrading doctor --fix.
     Files: src/install.rs, src/deploy.rs, tests/install.rs (2), tests/doctor.rs
     (1), install.rs unit tests (2).
-39. TODO — doctor --network flags a private/reserved system answer (the
+39. IN PROGRESS (files: src/net/health.rs, src/commands/mod.rs, tests) —
+    doctor --network flags a private/reserved system answer (the
     10.10.34.36 hijack): mark the DNS line, print the hijack explanation in
     deep_probe, and verdict PoisonedDns for an all-reserved answer with a dead
     connect EVEN without a trusted DoH view. Files: src/net/health.rs,
