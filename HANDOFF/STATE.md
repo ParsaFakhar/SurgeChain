@@ -1,8 +1,28 @@
-# STATE — Run 21
+# STATE — Run 22
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
+
+## Session-start audit (run 22, confirmed from git + checks)
+
+- Last `done:` = f82cbc5 (slice 32, 255 tests). Unchecked range f82cbc5..HEAD
+  = 5b435a4 (STATE-only: slice 33 declared IN PROGRESS, NO code) + 21a99ed
+  (user added one paragraph to LAST_RUN.md). Files changed: only
+  HANDOFF/STATE.md + HANDOFF/LAST_RUN.md → nothing outside HANDOFF/ changed,
+  nothing to repair; slice 33 is still declared-but-unimplemented.
+- Baseline re-run green: build OK, 255 tests / 0 failed, clippy -D warnings
+  clean, fmt clean (stable 1.101.0). Sandbox caveat: `pgrep` (procps) was
+  MISSING at first → `commands::tests::the_daemon_alone_is_not_the_app`
+  failed ("the fake daemon must be visible") because pgrep_exact shells out
+  to `pgrep`; `apt-get install procps` fixed it. Not a code regression.
+- New demand in LAST_RUN (21a99ed): "no device is registered on mullvad
+  during this terminal session … make sure the order is right … if 5 slots
+  are full, the latest should automatically gets kicked out and then login
+  with the new device" → slice 36 (conflicts with the A7/A8 decision that
+  eviction is NEVER automatic; see Notes).
+- Slice 34 claim re-confirmed in code: service.rs report_shim sleeps a fixed
+  700 ms then checks shim_listening ONCE (lines 217-234).
 
 ## Session-start audit (run 21, confirmed from git + checks)
 
@@ -136,6 +156,12 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     run 20, SOURCES rows, FINAL/STATE updates; exact pull/build/install/
     run + doctor --network commands in the chat reply (credential
     placeholders). NO binary deliverable (user builds on macOS).
+36. TODO (new demand, run 22 LAST_RUN) — device slots: when all 5 slots are
+    full, setup must free one automatically instead of stopping with the
+    actionable error. Verify the ORDER first (NodeMaven auth check, then
+    device list, register, profile write; no device registered when setup
+    stops early). Conflicts with audit A7/A8 "eviction is never automatic"
+    (see Notes); needs --no-auto-evict escape hatch.
 
 ## NEXT ACTION
 
@@ -156,7 +182,10 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
-Run 21: baseline re-run green at session start (247 tests / 0 failed,
+Run 22: baseline green at session start (255 tests / 0 failed, clippy/fmt
+clean, stable 1.101.0); unchecked range was HANDOFF-only. Sandbox needs
+`apt-get install -y procps` (pgrep) AND a C linker (`build-essential`), else
+one Linux-only test fails and rustc has no `cc`. Run 21: baseline re-run green at session start (247 tests / 0 failed,
 clippy/fmt clean, stable 1.101.0); unchecked range was a STATE-only slice-32
 declaration (no code), nothing to repair. Slice 32 landed: 255 tests / 0
 failed (+8), clippy/fmt clean. Run 20 re-ran the baseline green; run 19
@@ -167,6 +196,19 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
 ## Notes
 
+- Run 22, design conflict / question for the user: LAST_RUN demands automatic
+  eviction when the 5 Mullvad device slots are full, but audit A7/A8 (ruling
+  in mullvad/mod.rs) says eviction is NEVER automatic — only `--evict <id>
+  --yes`. Slice 36 has to pick: (a) auto-evict the OLDEST device (lowest
+  created/owned hint) when full, opt out with `--no-auto-evict`; (b) keep
+  manual and only improve the message. "the latest should automatically get
+  kicked out" is ambiguous (newest created? newest unused?). Proposed default
+  for slice 36: evict the most recently created NON-current device (the one a
+  previous surgechain run left behind), log it loudly, keep `--no-auto-evict`.
+  Do not implement until slice 33-35 are done. Also "make sure the order is
+  right": setup checks NodeMaven creds BEFORE any device call (confirmed in
+  the transcript order), but a full-account failure currently leaves nothing
+  registered — verify in slice 36.
 - Run 19: the previous session's TEST_PLAN.md edits were LOST (claimed in
   chat, never committed/pushed) — git is the evidence, chat is not. The
   repair is slice 29 step 1. dscacheutil -q host -a name syntax confirmed
