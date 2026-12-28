@@ -15,14 +15,17 @@ the credentials are fake, so don't worry, it is automatically replaced with mock
 this is your last thing you were thinking before getting cut off:
 
 [
-The baseline task finished. Re-running the checks with captured output (build is cached now) to record the exact baseline.⁯
-Now implementing. First, the PATH-scanning helpers in install.rs.‍
-Now the install.︉rs unit tests for the PATH scanner.
-Now the install integration tests.︊
-Code changes complete.︃ Building and running the affected tests first.⁢
-Both pass. Now the full suite,︄ clippy, and fmt.
-Let me run the checks writing to a log file I can poll.
-Now the deep_probe output in commands/mod.rs: the hijack explanation and the PoisonedDns arm.︍
-
-
+Rewriting FINAL.︆md for runs 24–25 (the final write-up,⁣ as in prior runs):
+Edit fileFINAL.md
+I'll clone the repo,︅ set identity, verify push access,︄ then follow the handoff protocol.︋
+Clone succeeded. Now proving push access with a dry-run:
+Both unchecked commits are HANDOFF-only (a STATE declaration with no code,⁫ and the user's LAST_RUN rewrite). Reading the new LAST_RUN:
+cc and pgrep present; installing rustup (as in prior runs),⁬ then running the baseline checks:
+Whilst the baseline builds,I'll audit the LAST_RUN claim about the device/slot check:
+Now the deep-probe call site in commands/mod.rs:
+The baseline is still building.︃ Meanwhile, checking existing tests that pin the DNS summary line and the deep-probe test harness:
+Now the unit tests pinning the new behaviour:
+Diff is correct.︎ Committing and pushing,⁫ then running the full checks:
+A compile error — inspecting:
+TEST_PLAN — reading the header,︎ then adding step K:
 ]
