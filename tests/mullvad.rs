@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use surgechain::crypto::x25519::Keypair;
-use surgechain::mullvad::{register_device, Mullvad, RegisterOptions};
+use surgechain::mullvad::{auto_evict_target, register_device, Device, Mullvad, RegisterOptions};
 
 const ACCOUNT: &str = "1234567890123456";
 const TOKEN_OK: &str = r#"{"access_token":"t","expiry":"2026-12-18T00:00:00Z"}"#;
@@ -658,4 +658,225 @@ fn probe_api_transport_failure_is_an_error_without_retry() {
     let rec = fake.finish();
     assert_eq!(rec.len(), 1, "probe must not retry:\n{rec:?}");
     assert_eq!(rec[0].path, "/app/v1/relays");
+}
+
+// ── Auto-evict on a full device list (LAST_RUN 2026-12-26) ─────────────────
+
+/// With auto_evict, a full account frees the NEWEST device not used here and
+/// then creates — no --yes needed (the warning names the victim).
+#[test]
+fn auto_evict_frees_newest_then_creates() {
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (200, devices_json(5)),
+        (200, r#"{"max_devices":5}"#.into()),
+        (204, String::new()),
+        (
+            200,
+            device_json("new", "surgechain", "2026-12-18T00:00:00Z"),
+        ),
+    ]);
+    let mv = client(&fake);
+    let opts = RegisterOptions {
+        auto_evict: true,
+        ..Default::default()
+    };
+    let reg = register_device(&mv, &opts).unwrap();
+    assert_eq!(reg.device.id, "new");
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 5);
+    assert_eq!(rec[3].method, "DELETE");
+    assert_eq!(
+        rec[3].path, "/accounts/v1/devices/d4",
+        "d4 is the newest (2026-12-05)"
+    );
+    assert_eq!(rec[4].method, "POST");
+    assert_eq!(rec[4].path, "/accounts/v1/devices");
+}
+
+/// The device state.json points at is never auto-evicted — matched by id…
+#[test]
+fn auto_evict_skips_keep_by_id() {
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (200, devices_json(5)),
+        (200, r#"{"max_devices":5}"#.into()),
+        (204, String::new()),
+        (
+            200,
+            device_json("new", "surgechain", "2026-12-18T00:00:00Z"),
+        ),
+    ]);
+    let mv = client(&fake);
+    let opts = RegisterOptions {
+        auto_evict: true,
+        keep: Some("d4".into()),
+        ..Default::default()
+    };
+    register_device(&mv, &opts).unwrap();
+    let rec = fake.finish();
+    assert_eq!(rec[3].method, "DELETE");
+    assert_eq!(
+        rec[3].path, "/accounts/v1/devices/d3",
+        "keep=d4 must survive; the next-newest goes"
+    );
+}
+
+/// …and by name.
+#[test]
+fn auto_evict_skips_keep_by_name() {
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (200, devices_json(5)),
+        (200, r#"{"max_devices":5}"#.into()),
+        (204, String::new()),
+        (
+            200,
+            device_json("new", "surgechain", "2026-12-18T00:00:00Z"),
+        ),
+    ]);
+    let mv = client(&fake);
+    let opts = RegisterOptions {
+        auto_evict: true,
+        keep: Some("dev4".into()),
+        ..Default::default()
+    };
+    register_device(&mv, &opts).unwrap();
+    let rec = fake.finish();
+    assert_eq!(rec[3].method, "DELETE");
+    assert_eq!(rec[3].path, "/accounts/v1/devices/d3");
+}
+
+/// --no-auto-evict (auto_evict=false) restores the old refuse, even with a
+/// keep set: nothing is deleted and the error lists the devices.
+#[test]
+fn auto_evict_off_still_refuses() {
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (200, devices_json(5)),
+        (200, r#"{"max_devices":5}"#.into()),
+    ]);
+    let mv = client(&fake);
+    let opts = RegisterOptions {
+        auto_evict: false,
+        keep: Some("d0".into()),
+        ..Default::default()
+    };
+    let err = register_device(&mv, &opts).unwrap_err();
+    assert!(err.is_user_error());
+    assert!(err.to_string().contains("all 5"));
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 3);
+    assert!(rec.iter().all(|r| r.method != "DELETE"));
+}
+
+/// An explicit --evict wins over auto-evict: the NAMED device goes, not the
+/// newest, and it still needs --yes.
+#[test]
+fn explicit_evict_wins_over_auto() {
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (200, devices_json(5)),
+        (200, r#"{"max_devices":5}"#.into()),
+        (204, String::new()),
+        (
+            200,
+            device_json("new", "surgechain", "2026-12-18T00:00:00Z"),
+        ),
+    ]);
+    let mv = client(&fake);
+    let opts = RegisterOptions {
+        evict: Some("d0".into()),
+        confirmed: true,
+        auto_evict: true,
+        ..Default::default()
+    };
+    register_device(&mv, &opts).unwrap();
+    let rec = fake.finish();
+    assert_eq!(rec[3].method, "DELETE");
+    assert_eq!(rec[3].path, "/accounts/v1/devices/d0");
+}
+
+/// Every slot is the keep device (limit 1): nothing to free, so the
+/// actionable error returns and nothing is deleted.
+#[test]
+fn auto_evict_with_no_candidate_errors() {
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (200, devices_json(1)),
+        (200, r#"{"max_devices":1}"#.into()),
+    ]);
+    let mv = client(&fake);
+    let opts = RegisterOptions {
+        auto_evict: true,
+        keep: Some("d0".into()),
+        ..Default::default()
+    };
+    let err = register_device(&mv, &opts).unwrap_err();
+    assert!(err.is_user_error());
+    assert!(err.to_string().contains("all 1"));
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 3);
+    assert!(rec.iter().all(|r| r.method != "DELETE"));
+}
+
+/// Auto-evict fires only when the account is actually full.
+#[test]
+fn auto_evict_does_nothing_when_slots_free() {
+    let fake = serve(vec![
+        (200, TOKEN_OK.into()),
+        (200, devices_json(2)),
+        (200, r#"{"max_devices":5}"#.into()),
+        (
+            200,
+            device_json("new", "surgechain", "2026-12-18T00:00:00Z"),
+        ),
+    ]);
+    let mv = client(&fake);
+    let opts = RegisterOptions {
+        auto_evict: true,
+        ..Default::default()
+    };
+    let reg = register_device(&mv, &opts).unwrap();
+    assert_eq!(reg.device.id, "new");
+    let rec = fake.finish();
+    assert_eq!(rec.len(), 4);
+    assert!(rec.iter().all(|r| r.method != "DELETE"));
+    assert_eq!(rec[3].method, "POST");
+}
+
+fn dev(id: &str, name: &str, created: Option<&str>) -> Device {
+    let created = created
+        .map(|c| format!(r#","created":"{c}""#))
+        .unwrap_or_default();
+    serde_json::from_str(&format!(r#"{{"id":"{id}","name":"{name}"{created}}}"#)).unwrap()
+}
+
+/// Selection only: newest dated wins, undated sorts after dated, keep is
+/// excluded by id or name, and an empty/all-keep list yields nothing.
+#[test]
+fn auto_evict_target_ranking_and_keep() {
+    let ds = vec![
+        dev("a", "old", Some("2026-12-01T00:00:00Z")),
+        dev("b", "newest", Some("2026-12-05T00:00:00Z")),
+        dev("c", "undated", None),
+    ];
+    assert_eq!(auto_evict_target(&ds, None).unwrap().id, "b");
+    assert_eq!(auto_evict_target(&ds, Some("b")).unwrap().id, "a");
+    assert_eq!(auto_evict_target(&ds, Some("newest")).unwrap().id, "a");
+    assert!(auto_evict_target(&[], None).is_none());
+    assert!(auto_evict_target(&ds[1..2], Some("b")).is_none());
+}
+
+/// Equal (or missing) created stamps cannot be ranked: the id breaks the tie
+/// deterministically, so two runs pick the same victim.
+#[test]
+fn auto_evict_target_tie_breaks_by_id() {
+    let ds = vec![
+        dev("z", "same", Some("2026-12-05T00:00:00Z")),
+        dev("a", "same2", Some("2026-12-05T00:00:00Z")),
+    ];
+    assert_eq!(auto_evict_target(&ds, None).unwrap().id, "a");
+    let du = vec![dev("z", "x", None), dev("a", "y", None)];
+    assert_eq!(auto_evict_target(&du, None).unwrap().id, "a");
 }

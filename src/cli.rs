@@ -459,6 +459,21 @@ mod tests {
     }
 
     #[test]
+    fn no_auto_evict_flag_parses() {
+        let Command::Setup(a) = parse(&["setup", "--location", "no", "--no-auto-evict"]) else {
+            panic!("wrong variant")
+        };
+        assert!(a.no_auto_evict);
+        let Command::Setup(b) = parse(&["setup", "--location", "no"]) else {
+            panic!("wrong variant")
+        };
+        assert!(
+            !b.no_auto_evict,
+            "auto-evict is the setup default (LAST_RUN 2026-12-26)"
+        );
+    }
+
+    #[test]
     fn evict_target_flags_conflict() {
         let e = Cli::try_parse_from(["surgechain", "evict", "--device-id", "x", "--name", "y"])
             .err()
