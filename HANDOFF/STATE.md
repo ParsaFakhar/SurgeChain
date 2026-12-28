@@ -186,7 +186,8 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 37. DONE (run 24) — session-start audit above; baseline 288/0 + clippy/fmt
     green; unchecked range was the user's LAST_RUN rewrite only.
-38. TODO — install defeats PATH shadowing: find the FIRST `surgechain` on
+38. IN PROGRESS (files: src/install.rs, src/deploy.rs, tests/install.rs,
+    tests/doctor.rs) — install defeats PATH shadowing: find the FIRST `surgechain` on
     PATH; when it shadows the chosen dest and its dir is writable (regular
     file, not a symlink), install THERE (atomic overwrite of the stale copy)
     and repoint the agent, so plain `surgechain` runs the new build with zero
