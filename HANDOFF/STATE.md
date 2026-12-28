@@ -174,12 +174,22 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     NEWER, advises `<agent> install` instead of a downgrading doctor --fix.
     Files: src/install.rs, src/deploy.rs, tests/install.rs (2), tests/doctor.rs
     (1), install.rs unit tests (2).
-39. IN PROGRESS (files: src/net/health.rs, src/commands/mod.rs, tests) —
-    doctor --network flags a private/reserved system answer (the
-    10.10.34.36 hijack): mark the DNS line, print the hijack explanation in
-    deep_probe, and verdict PoisonedDns for an all-reserved answer with a dead
-    connect EVEN without a trusted DoH view. Files: src/net/health.rs,
-    src/commands/mod.rs, tests.
+39. DONE (run 25; 296 tests green (+3), clippy/fmt clean) — doctor
+    --network flags a private/reserved system answer (the 10.10.34.36
+    hijack): net::health::is_reserved (RFC1918, loopback, link-local,
+    CGNAT 100.64/10, 0/8, broadcast, TEST-NET; v6 ULA/link-local/loopback/
+    unspecified/2001:db8), Resolved::summary appends "!! RESERVED/PRIVATE
+    — a hijacked answer", verdict() = PoisonedDns for an ALL-reserved
+    system answer with dead TCP even with NO trusted DoH view (mixed
+    reserved+public stays IpBlocked; Works still wins first). deep_probe
+    prints the hijack explanation + next steps (grep /etc/hosts, NodeMaven
+    socks5h bypasses local DNS) before any probe result; the PoisonedDns
+    verdict wording covers the no-trusted-view case; the DoH-unavailable
+    note no longer contradicts a decisive reserved answer. Live sandbox
+    rehearsal: /etc/hosts → 10.10.34.36 → DNS line flagged, hijack lines,
+    trusted 45.83.223.193 probed 206, verdict POISONED DNS (reserved
+    wording); honest answer → no flag, Works, rc=0; hosts restored.
+    Files: src/net/health.rs (+3 unit tests), src/commands/mod.rs.
 40. TODO — final write-up (last slice): RUNBOOK + TEST_PLAN (new-binary doctor
     verdict, PATH-shadow check, live NodeMaven fetch, handshake) + CHANGELOG
     runs 24 + SOURCES rows + FINAL.md + STATE; exact commands in the chat
@@ -187,9 +197,10 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 39 (private/reserved DNS answer → decisive hijack verdict). Then 40
-(final write-up). Outstanding user measurements: TEST_PLAN I/J (run 23) + the
-new run-24 steps; credential rotation + history purge still open (user action).
+Slice 40 (final write-up: RUNBOOK + TEST_PLAN + CHANGELOG + SOURCES + FINAL +
+STATE; exact commands in the chat reply; NO binary deliverable). Outstanding
+user measurements: TEST_PLAN I/J (run 23) + the new run-24/25 steps;
+credential rotation + history purge still open (user action).
 
 ## How to check (fresh sandbox)
 
@@ -202,7 +213,8 @@ cargo build --release && cargo test --release && cargo clippy --all-targets -- -
 Run 25: baseline green at session start (293 tests / 0 failed, clippy/fmt
 clean, stable 1.101.0); unchecked range was HANDOFF-only (slice 39 declared,
 no code + user LAST_RUN rewrite). cc + pgrep already present; only rustup
-needed installing.
+needed installing. Slice 39 landed: 296 tests / 0 failed (+3), clippy/fmt
+clean; live hijack rehearsal + honest-answer smoke both correct.
 Run 24: baseline 288/0 green; slice 38 landed: 293/0 (+5), clippy/fmt clean.
 Run 23: baseline 278/0 green; slice 36 landed: 288/0 (+10).
 Run 22: baseline 255/0 green. Sandbox needs `apt-get install -y procps`
@@ -215,6 +227,19 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
 ## Notes
 
+- Run 25, toolchain gotcha: `Ipv4Addr::is_shared` (100.64/10) is STILL
+  unstable on stable 1.101.0 (E0658, feature `ip`) — is_reserved checks
+  CGNAT manually (`octets()[0]==100 && (octets()[1]&0xc0)==0x40`). The
+  other v4 predicates used (is_private/is_loopback/is_link_local/
+  is_unspecified/is_broadcast/is_documentation) are stable. v6 ULA/link-
+  local/doc are checked on segments() for the same reason.
+- Run 25, smoke evidence (sandbox, /etc/hosts restored after): poisoned
+  10.10.34.36 → DNS line "!! RESERVED/PRIVATE", hijack explanation, trusted
+  DoH 45.83.223.193 (TTL 60) probed TCP 169 ms / HTTPS 206, verdict POISONED
+  DNS (reserved wording), doctor rc=2 (no route — expected, no NodeMaven
+  creds in the smoke state dir); honest → no flag, Works, rc=0. The
+  no-trusted-view guard itself is pinned by unit tests (DoH cannot be
+  blocked selectively here).
 - Run 25: LAST_RUN's device-check claim audited (see run-25 audit) — current
   code is correct for an empty account; no slice needed. Slice 39 design
   (from the cut-off session's wip commit): net::health::is_reserved (an
