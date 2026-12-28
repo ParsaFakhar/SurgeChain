@@ -161,21 +161,23 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     run 20, SOURCES rows, FINAL/STATE updates; exact pull/build/install/
     run + doctor --network commands in the chat reply (credential
     placeholders). NO binary deliverable (user builds on macOS).
-36. TODO (new demand, run 22 LAST_RUN) — device slots: when all 5 slots are
-    full, setup must free one automatically instead of stopping with the
-    actionable error. Verify the ORDER first (NodeMaven auth check, then
-    device list, register, profile write; no device registered when setup
-    stops early). Conflicts with audit A7/A8 "eviction is never automatic"
-    (see Notes); needs --no-auto-evict escape hatch.
+36. IN PROGRESS (run 22; files: src/mullvad/mod.rs, src/cli.rs,
+    src/commands/mod.rs, tests/mullvad.rs) — device slots (LAST_RUN demand):
+    when all 5 slots are full, free one AUTOMATICALLY instead of stopping.
+    Design: auto_evict_target() picks the NEWEST device that is not the one
+    state.json is using (a previous run's leftover), deletes it with a loud
+    warning, then creates the new device. `--evict <id> --yes` still wins;
+    `--no-auto-evict` restores the A7/A8 refuse. Order re-checked: NodeMaven
+    preflight → relay list → devices/me → reuse/evict → create → profile.
 
 ## NEXT ACTION
 
-Slice 35 (final write-up): RUNBOOK new section for the connect-timeout
-failure mode + the deep-probe verdict table; TEST_PLAN step I (macOS deep
-probe) ; CHANGELOG run 20-22; SOURCES rows (already added run 22); FINAL.md
-rewrite; exact pull/build/install/setup/doctor --network commands in the
-chat reply with credential placeholders. NO binary deliverable (user builds
-on macOS). Then 36 (device auto-evict, needs a design decision).
+Slice 36 (IN PROGRESS; files: src/mullvad/mod.rs, src/cli.rs,
+src/commands/mod.rs, tests/mullvad.rs): auto-evict on a full device list
+(newest device not in use here), `--no-auto-evict` opt-out, tests against
+the fake API. Then 35 — the LAST slice, the final write-up (RUNBOOK
+connect-timeout section + verdict table, TEST_PLAN step I, CHANGELOG run
+20-22, FINAL.md, commands in the chat reply; user builds on macOS).
 
 ## How to check (fresh sandbox)
 
