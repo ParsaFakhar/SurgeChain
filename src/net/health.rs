@@ -963,6 +963,108 @@ mod tests {
     }
 
     #[test]
+    fn reserved_ranges_are_flagged_and_public_addresses_are_not() {
+        // The field hijack (2026-12-28) and every range a public API name
+        // can never legitimately resolve to.
+        for s in [
+            "10.10.34.36",
+            "10.64.0.1",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.1",
+            "127.0.0.1",
+            "169.254.1.1",
+            "100.64.0.1",
+            "0.0.0.0",
+            "0.1.2.3",
+            "255.255.255.255",
+            "192.0.2.10",
+            "198.51.100.7",
+            "203.0.113.9",
+            "::1",
+            "::",
+            "fc00::1",
+            "fd12:3456::1",
+            "fe80::1",
+            "2001:db8::1",
+        ] {
+            assert!(is_reserved(&s.parse().unwrap()), "{s} must be reserved");
+        }
+        // Real public answers, including the edges just OUTSIDE the ranges.
+        for s in [
+            "45.83.223.193",
+            "8.8.8.8",
+            "1.1.1.1",
+            "11.0.0.1",
+            "172.32.0.1",
+            "100.128.0.1",
+            "192.0.3.1",
+            "2606:4700:4700::1111",
+            "2001:4860:4860::8888",
+            "2001:db9::1",
+            "fe00::1",
+        ] {
+            assert!(!is_reserved(&s.parse().unwrap()), "{s} must be public");
+        }
+    }
+
+    #[test]
+    fn the_dns_summary_flags_a_reserved_answer_but_not_a_public_one() {
+        let hijacked = Resolved {
+            host: API_HOST.into(),
+            addrs: vec!["10.10.34.36".parse().unwrap()],
+            error: None,
+            ms: 4,
+        };
+        let s = hijacked.summary();
+        assert!(s.contains("10.10.34.36"), "{s}");
+        assert!(s.contains("RESERVED/PRIVATE") && s.contains("hijacked"), "{s}");
+        let honest = Resolved {
+            host: API_HOST.into(),
+            addrs: vec!["45.83.223.193".parse().unwrap()],
+            error: None,
+            ms: 4,
+        };
+        assert!(!honest.summary().contains("RESERVED"), "{}", honest.summary());
+    }
+
+    #[test]
+    fn an_all_reserved_answer_with_a_dead_connect_is_poisoned_even_without_a_trusted_view() {
+        // The 2026-12-28 field case: 10.10.34.36, blackholed, DoH unavailable.
+        let system = vec!["10.10.34.36".parse::<IpAddr>().unwrap()];
+        let dead = vec![report(
+            "10.10.34.36",
+            true,
+            false,
+            false,
+            Some(probe(None, Phase::Connect)),
+        )];
+        assert_eq!(verdict(&system, None, &dead), Verdict::PoisonedDns);
+        assert_eq!(verdict(&system, Some(&[]), &dead), Verdict::PoisonedDns);
+        // Mixed reserved + public with a dead connect and no trusted view:
+        // the guard needs ALL addresses reserved, else it stays an IP block.
+        let mixed = vec![
+            "10.10.34.36".parse::<IpAddr>().unwrap(),
+            "45.83.223.193".parse().unwrap(),
+        ];
+        let both_dead = vec![
+            report("10.10.34.36", true, false, false, Some(probe(None, Phase::Connect))),
+            report("45.83.223.193", true, false, false, Some(probe(None, Phase::Connect))),
+        ];
+        assert_eq!(verdict(&mixed, None, &both_dead), Verdict::IpBlocked);
+        // A working address still wins over the reserved flag (order: Works
+        // first), and a live TCP is not the dead-connect guard's case.
+        let alive = vec![report(
+            "10.10.34.36",
+            true,
+            false,
+            true,
+            Some(probe(Some(206), Phase::Done)),
+        )];
+        assert_eq!(verdict(&system, None, &alive), Verdict::Works);
+    }
+
+    #[test]
     fn a_live_tcp_with_a_dead_handshake_names_the_deepest_phase() {
         let ips = vec!["45.83.223.193".parse::<IpAddr>().unwrap()];
         let tls = vec![report(
