@@ -237,7 +237,8 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     new field debugging round.)
 41. DONE (run 27) — session-start audit above; baseline 296/0 + clippy/fmt
     green; unchecked range was the user's LAST_RUN rewrite only.
-42. TODO — relay/profile robustness (the "not connecting at all" bug):
+42. IN PROGRESS (files: src/commands/mod.rs, src/surge/mod.rs,
+    tests/surge.rs, tests/relay.rs) — relay/profile robustness (the "not connecting at all" bug):
     (a) ATOMICITY — relay must rewrite the profile BEFORE saving state, so
     a failed rewrite never diverges state.json (new relay) from the profile
     (old peer); on rewrite failure leave state untouched and the chain on
