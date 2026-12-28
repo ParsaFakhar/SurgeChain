@@ -8,7 +8,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use surgechain::surge::{
-    merge_profile, remove_managed, render_full, write_profile, ProfileParams, MARKER_OPEN,
+    merge_profile, remove_managed, render_full, write_profile, ProfileParams, MARKER_CLOSE,
+    MARKER_OPEN,
 };
 use surgechain::util::fs::mode_of;
 
@@ -348,4 +349,101 @@ fn missing_sections_are_created_and_preamble_kept() {
     let out2 = merge_profile("# no newline at eof", &params()).unwrap();
     assert!(out2.contains("# no newline at eof\n"));
     assert!(out2.ends_with('\n'));
+}
+
+// ── Slice 42: recovery from an unterminated managed block ──────────────────
+// Field report 2026-12-28: Surge rewrote the profile on save/activate and
+// dropped a closing marker; `relay` then refused to rewrite and the chain
+// dead-ended. write_profile must rebuild from the newest balanced backup.
+
+#[test]
+fn unterminated_live_block_rebuilds_from_the_newest_clean_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Test.conf");
+    // User content outside the managed blocks must survive the recovery.
+    fs::write(&path, "[General]\nuser-setting = keep-me\n").unwrap();
+    let mut p = params();
+    write_profile(&path, &p).unwrap();
+    p.relay_hostname = "no-osl-wg-003".into();
+    write_profile(&path, &p).unwrap(); // leaves a clean .bak of version 1
+
+    // Surge drops a closing marker on save.
+    let live = fs::read_to_string(&path).unwrap();
+    let corrupted = live.replacen(MARKER_CLOSE, "# <<< marker lost", 1);
+    assert_ne!(live, corrupted);
+    fs::write(&path, &corrupted).unwrap();
+
+    let mut p2 = params();
+    p2.relay_hostname = "se-got-wg-004".into();
+    p2.relay_ipv4 = "185.213.154.68".into();
+    let bak = write_profile(&path, &p2)
+        .unwrap()
+        .expect("the corrupted live file must still be backed up");
+    assert_eq!(
+        fs::read_to_string(&bak).unwrap(),
+        corrupted,
+        "the corrupted file is preserved for the user's own edits"
+    );
+    let out = fs::read_to_string(&path).unwrap();
+    assert!(out.contains("se-got-wg-004"), "new params must win");
+    assert!(
+        out.contains("user-setting = keep-me"),
+        "user content must be rebuilt from the backup"
+    );
+    assert_eq!(count(&out, MARKER_OPEN), count(&out, MARKER_CLOSE));
+}
+
+#[test]
+fn unterminated_live_block_without_a_clean_backup_still_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Test.conf");
+    let bad = format!("[General]\n{MARKER_OPEN}\ndns-server = 10.64.0.1\n");
+    fs::write(&path, &bad).unwrap();
+    let err = write_profile(&path, &params()).unwrap_err();
+    assert!(err.to_string().contains("unterminated"), "{err}");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        bad,
+        "a refusal must not touch the file"
+    );
+}
+
+#[test]
+fn a_newer_corrupt_backup_is_skipped_for_an_older_clean_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Test.conf");
+    let clean = format!("user-line = older\n{}", render_full(&params()).unwrap());
+    fs::write(path.with_file_name("Test.conf.bak-20200101-000000"), &clean).unwrap();
+    let newer_corrupt = format!("user-line = newer\n{MARKER_OPEN}\n[General]\n");
+    fs::write(
+        path.with_file_name("Test.conf.bak-20300101-000000"),
+        &newer_corrupt,
+    )
+    .unwrap();
+    fs::write(&path, &newer_corrupt).unwrap(); // the live file is corrupt too
+    write_profile(&path, &params()).unwrap();
+    let out = fs::read_to_string(&path).unwrap();
+    assert!(
+        out.contains("user-line = older"),
+        "must rebuild from the older CLEAN backup, not the newer corrupt one"
+    );
+    assert!(!out.contains("user-line = newer"));
+}
+
+#[test]
+fn a_balanced_live_file_merges_normally_even_with_corrupt_backups() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Test.conf");
+    fs::write(&path, "live-edit = keep\n").unwrap();
+    write_profile(&path, &params()).unwrap();
+    fs::write(
+        path.with_file_name("Test.conf.bak-20300101-000000"),
+        format!("{MARKER_OPEN}\n"),
+    )
+    .unwrap();
+    let live = fs::read_to_string(&path).unwrap();
+    write_profile(&path, &params()).unwrap();
+    let out = fs::read_to_string(&path).unwrap();
+    assert!(out.contains("live-edit = keep"));
+    assert_eq!(out, live, "idempotent merge — recovery must not fire");
 }
