@@ -133,7 +133,7 @@ fn a_peer_that_accepts_and_says_nothing_is_not_mistaken_for_a_working_api() {
     );
     let _ = h.join();
     assert!(!p.ok(), "{p:?}");
-    assert!(p.range_honored == false);
+    assert!(!p.range_honored);
     assert_eq!(p.body_bytes, 0);
 }
 

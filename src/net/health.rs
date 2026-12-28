@@ -484,12 +484,13 @@ impl HttpsProbe {
         matches!(self.status, Some(s) if (200..300).contains(&s))
     }
 
-    /// One line for `doctor --network`: status or the phase it died in.
+    /// One line for `doctor --network`: status or the phase it died in. The
+    /// caller prints it after an `HTTPS ` label, so the word is not repeated.
     pub fn summary(&self) -> String {
         match self.status {
             Some(s) if self.phase != Phase::Done => {
                 format!(
-                    "HTTP {s}, then {} failed ({}): {}",
+                    "{s}, then {} failed ({} ms): {}",
                     self.phase.label(),
                     self.ms,
                     self.detail
@@ -501,10 +502,10 @@ impl HttpsProbe {
                 } else {
                     "Range ignored"
                 };
-                format!("HTTP {s} ({range}, {} B) {} ms", self.body_bytes, self.ms)
+                format!("{s} ({range}, {} B) {} ms", self.body_bytes, self.ms)
             }
             None => format!(
-                "failed in the {} phase after {} ms: {}",
+                "no answer — died in the {} phase after {} ms: {}",
                 self.phase.label(),
                 self.ms,
                 self.detail
@@ -1011,7 +1012,7 @@ mod tests {
     fn the_https_probe_summary_reads_as_one_line() {
         let ok = probe(Some(206), Phase::Done);
         let s = ok.summary();
-        assert!(s.contains("HTTP 206") && s.contains("Range honored"), "{s}");
+        assert!(s.contains("206") && s.contains("Range honored"), "{s}");
         let dead = HttpsProbe {
             status: None,
             ms: 10012,
