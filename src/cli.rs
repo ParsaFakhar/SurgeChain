@@ -166,9 +166,14 @@ pub struct SetupArgs {
     #[arg(long)]
     pub reuse_device: Option<String>,
     /// Explicit device id or name to delete when all slots are used
-    /// (needs --yes)
+    /// (needs --yes; wins over auto-evict)
     #[arg(long)]
     pub evict: Option<String>,
+    /// Refuse to free a slot automatically when all device slots are used.
+    /// Default: setup deletes the NEWEST device this Mac is not using (a
+    /// leftover from an earlier run), with a loud warning, then registers
+    #[arg(long)]
+    pub no_auto_evict: bool,
     /// Confirm device deletion (default: refuse; Python defaulted to yes)
     #[arg(long)]
     pub yes: bool,

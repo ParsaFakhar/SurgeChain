@@ -538,10 +538,15 @@ fn setup(mut a: SetupArgs) -> Result<i32> {
         let mv = api
             .as_ref()
             .ok_or_else(|| Error::context("no Mullvad API client"))?;
+        // The device this Mac's profile is still using must survive an
+        // auto-evict; a missing/corrupt state just means nothing to protect.
+        let keep = state::load(&dir).ok().and_then(|s| s.wireguard.device_id);
         let opts = RegisterOptions {
             reuse: a.reuse_device.clone(),
             evict: a.evict.clone(),
             confirmed: a.yes,
+            auto_evict: !a.no_auto_evict,
+            keep,
         };
         mullvad::register_device(mv, &opts)?
     };

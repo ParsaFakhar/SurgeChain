@@ -475,10 +475,12 @@ pub fn parse_relay_list(text: &str) -> Result<RelayList> {
     serde_json::from_str(text).map_err(|e| Error::with_source("invalid relay list JSON", e))
 }
 
-// ── Device management (explicit, never automatic) ───────────────────────────
+// ── Device management (explicit evict; setup auto-evicts a stale slot) ──────
 
 /// Options for [`register_device`]. Defaults are the safe ones: no reuse, no
 /// eviction, no confirmation — a full account then errors instead of deleting.
+/// `setup` turns `auto_evict` on (LAST_RUN 2026-12-26); every other caller
+/// keeps the safe default.
 #[derive(Debug, Clone, Default)]
 pub struct RegisterOptions {
     /// Rotate the key on an existing device with this exact name (Python
@@ -486,8 +488,39 @@ pub struct RegisterOptions {
     pub reuse: Option<String>,
     /// Explicit device id (or name) to delete when all slots are used.
     pub evict: Option<String>,
-    /// The user passed `--yes`. Required for any deletion.
+    /// The user passed `--yes`. Required for an explicit `evict`.
     pub confirmed: bool,
+    /// Free a slot by itself when the account is full (LAST_RUN edit
+    /// 2026-12-26): delete the newest device this machine is NOT using, then
+    /// create. `evict` still wins when given; `--no-auto-evict` turns this
+    /// off and restores the old "all slots are used" error.
+    pub auto_evict: bool,
+    /// The device state.json points at (id or name) — never auto-evicted,
+    /// it is the one this Mac's profile is still using.
+    pub keep: Option<String>,
+}
+
+/// Which device to free when every slot is used and nobody named one: the
+/// NEWEST device that is not `keep` — a leftover from an earlier surgechain
+/// run (every `setup` registers a device, so they pile up). `created` is an
+/// ISO-8601 UTC stamp, so string order is time order; ties and missing
+/// stamps cannot be ranked, so they sort after dated ones, and the id
+/// breaks the tie deterministically. Nothing is deleted here: this only
+/// chooses, and the caller logs what it picked.
+pub fn auto_evict_target<'a>(devices: &'a [Device], keep: Option<&str>) -> Option<&'a Device> {
+    let mut cands: Vec<&Device> = devices
+        .iter()
+        .filter(|d| match keep {
+            Some(k) => d.id != k && d.name.as_deref() != Some(k),
+            None => true,
+        })
+        .collect();
+    cands.sort_by(|a, b| {
+        let ka = a.created.as_deref().unwrap_or("");
+        let kb = b.created.as_deref().unwrap_or("");
+        kb.cmp(ka).then_with(|| a.id.cmp(&b.id))
+    });
+    cands.first().copied()
 }
 
 /// What Python `register_device` returned: base64 keys plus the API device.
@@ -528,6 +561,9 @@ pub fn evict(mv: &Mullvad, devices: &[Device], target: &str, confirmed: bool) ->
 /// then create. Differences (binding decisions, audit A7/A8/A15/A16):
 /// * `me()` errors abort — no fallback-on-failure.
 /// * Full slots without `evict` + `confirmed` -> actionable error, no deletion.
+///   Exception (LAST_RUN 2026-12-26): with `auto_evict` the newest device not
+///   in `keep` is deleted, with a warning naming it; `--no-auto-evict` turns
+///   that off and restores the error.
 /// * Create 400/409/429 -> error with guidance, no second eviction round.
 pub fn register_device(mv: &Mullvad, opts: &RegisterOptions) -> Result<Registration> {
     let mut devices = mv.devices()?;
@@ -555,7 +591,17 @@ pub fn register_device(mv: &Mullvad, opts: &RegisterOptions) -> Result<Registrat
     }
 
     if devices.len() as u32 >= limit {
-        let Some(target) = &opts.evict else {
+        // Explicit --evict wins; with auto_evict (the default for `setup`)
+        // the newest device this machine is not using is freed instead.
+        let auto = opts.evict.is_none() && opts.auto_evict;
+        let target: Option<String> = match &opts.evict {
+            Some(t) => Some(t.clone()),
+            None if auto => {
+                auto_evict_target(&devices, opts.keep.as_deref()).map(|d| d.id.clone())
+            }
+            None => None,
+        };
+        let Some(target) = target else {
             let mut lines: Vec<String> = devices.iter().map(Device::display_line).collect();
             lines.sort();
             return Err(Error::user(format!(
@@ -565,8 +611,21 @@ pub fn register_device(mv: &Mullvad, opts: &RegisterOptions) -> Result<Registrat
                 lines.join("\n")
             )));
         };
-        evict(mv, &devices, target, opts.confirmed)?;
-        devices.retain(|d| d.id != *target && d.name.as_deref() != Some(target.as_str()));
+        if auto {
+            let name = devices
+                .iter()
+                .find(|d| d.id == target)
+                .map(Device::name_or_unknown)
+                .unwrap_or("?");
+            log::warn(format!(
+                "all {limit} Mullvad device slots are used; freeing the newest device not \
+                 used here: '{name}' ({target}) — `--no-auto-evict` stops this"
+            ));
+            mv.delete_device(&target)?;
+        } else {
+            evict(mv, &devices, &target, opts.confirmed)?;
+        }
+        devices.retain(|d| d.id != target && d.name.as_deref() != Some(target.as_str()));
     }
 
     let kp = Keypair::generate();
