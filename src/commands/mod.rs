@@ -334,14 +334,33 @@ fn tcp_liveness(s: &State, timeout: f64) -> bool {
     ok
 }
 
+/// The account setup already saved: flag/env → state.json → config.json →
+/// prompt. Field report 2026-12-28: `devices` asked for the account number
+/// although setup had stored it, then died on a bare direct dial.
 fn account_or_ask(common: &crate::cli::CommonArgs) -> Result<String> {
-    common
+    if let Some(a) = common
         .mullvad_account
         .clone()
-        .or_else(|| ask("Mullvad account number (16 digits)", false))
-        .ok_or_else(|| {
-            Error::user("Mullvad account required: --mullvad-account or MULLVAD_ACCOUNT")
-        })
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Ok(a);
+    }
+    let dir = state::expand_tilde(&common.state_dir);
+    if let Ok(s) = state::load(&dir) {
+        if let Some(a) = s.mullvad_account.filter(|a| !a.trim().is_empty()) {
+            log::info("  account: the one setup saved (state.json)");
+            return Ok(a);
+        }
+    }
+    if let Some(c) = config::load(&dir)? {
+        if let Some(a) = c.mullvad_account.filter(|a| !a.trim().is_empty()) {
+            log::info("  account: the one `config init` saved (config.json)");
+            return Ok(a);
+        }
+    }
+    ask("Mullvad account number (16 digits)", false).ok_or_else(|| {
+        Error::user("Mullvad account required: --mullvad-account or MULLVAD_ACCOUNT")
+    })
 }
 
 fn nm_opts(nm: &crate::cli::NmArgs, sid: String) -> UsernameOptions {
@@ -720,6 +739,26 @@ fn nm_proxy_url(user: &str, pass: &str, host: &str, port: u16) -> Result<String>
     url.set_password(Some(pass))
         .map_err(|_| Error::user("the NodeMaven password cannot be used in a URL"))?;
     Ok(url.to_string())
+}
+
+/// The NodeMaven route this machine already knows: the FULL username from
+/// state.json (the one setup authenticated with), else the base login from
+/// config.json. None when neither file has usable credentials.
+fn nm_proxy_from_dir(dir: &Path) -> Option<String> {
+    if let Ok(s) = state::load(dir) {
+        let nm = &s.nodemaven;
+        if let Ok(url) = nm_proxy_url(&nm.username, &nm.password, &nm.host, nm.port) {
+            return Some(url);
+        }
+    }
+    let c = config::load(dir).ok()??;
+    nm_proxy_url(
+        &c.nm_user?,
+        &c.nm_pass?,
+        crate::NODEMAVEN_HOST,
+        crate::NODEMAVEN_SOCKS_PORT,
+    )
+    .ok()
 }
 
 /// A relay that cannot exist (TEST-NET-1 address, placeholder key), so
@@ -1430,8 +1469,9 @@ fn setup_network_hint(dir: &Path, e: &Error) {
 }
 
 fn devices(a: DevicesArgs) -> Result<i32> {
+    let dir = state::expand_tilde(&a.common.state_dir);
     let account = account_or_ask(&a.common)?;
-    let mv = Mullvad::with_defaults(Some(&account), a.common.api_proxy.as_deref())?;
+    let mv = api_client(&dir, Some(&account), a.common.api_proxy.as_deref())?;
     let devices = mv.devices()?;
     let me = mv.me()?;
     log::info(format!(
@@ -1461,8 +1501,9 @@ fn evict(a: EvictArgs) -> Result<i32> {
             ))
         }
     };
+    let dir = state::expand_tilde(&a.common.state_dir);
     let account = account_or_ask(&a.common)?;
-    let mv = Mullvad::with_defaults(Some(&account), a.common.api_proxy.as_deref())?;
+    let mv = api_client(&dir, Some(&account), a.common.api_proxy.as_deref())?;
     let devices = mv.devices()?;
     if devices.is_empty() {
         log::info("no devices");
@@ -1474,8 +1515,29 @@ fn evict(a: EvictArgs) -> Result<i32> {
 }
 
 fn locations(a: LocationsArgs) -> Result<i32> {
-    let mv = Mullvad::with_defaults(None, a.common.api_proxy.as_deref())?;
-    let data = mv.relays()?;
+    let dir = state::expand_tilde(&a.common.state_dir);
+    // Same routes as setup/relay (direct → NodeMaven → Surge 6152) with the
+    // cached list as the offline fallback. The outer cache catch also covers
+    // an explicit --api-proxy that is down: api_relays honors that route
+    // alone, but listing locations may still answer from the cache.
+    let nm_proxy = nm_proxy_from_dir(&dir);
+    let data = match api_relays(
+        &dir,
+        None,
+        a.common.api_proxy.as_deref(),
+        nm_proxy.as_deref(),
+    ) {
+        Ok((_mv, d)) => d,
+        Err(e) => match crate::relay::load_cache(&dir) {
+            Some((d, age)) => {
+                log::warn(format!(
+                    "  every API route failed; using the cached relay list ({age})"
+                ));
+                d
+            }
+            None => return Err(e),
+        },
+    };
     let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
     for r in &data.wireguard.relays {
         if r.active {
@@ -1603,6 +1665,70 @@ fn describe(c: &config::Config) -> Vec<(&'static str, String)> {
         v.push(("dns-fallback", b.to_string()));
     }
     v
+}
+
+/// One cheap reachability probe on a route (Range: bytes=0-0, 12 s budget,
+/// like doctor --network): 2xx means the API answers there. A block page
+/// (non-2xx) or a transport failure is Err, so the next route is tried.
+fn probe_route(account: Option<&str>, proxy: Option<&str>) -> Result<()> {
+    let p = Mullvad::new(account, proxy, Duration::from_secs(12))?.probe_api()?;
+    if (200..300).contains(&p.status) {
+        Ok(())
+    } else {
+        Err(Error::user(format!(
+            "HTTP {} — reachable, but not the API (block page?)",
+            p.status
+        )))
+    }
+}
+
+/// A client for the SMALL API calls (`devices`, `evict`): the first route
+/// whose cheap probe answers — direct → NodeMaven (saved credentials) →
+/// Surge's HTTP listener. An explicit --api-proxy is honored alone, exactly
+/// like api_relays. Field report 2026-12-28: `devices` dialed direct only
+/// and died on a filtered network although setup had a working route.
+fn api_client(dir: &Path, account: Option<&str>, api_proxy: Option<&str>) -> Result<Mullvad> {
+    if api_proxy.is_some() {
+        return Mullvad::with_defaults(account, api_proxy);
+    }
+    // Validates the account (digits only) before any route is tried.
+    let direct = Mullvad::with_defaults(account, None)?;
+    let direct_err = match probe_route(account, None) {
+        Ok(()) => return Ok(direct),
+        Err(e) => e,
+    };
+    log::warn(format!(
+        "  api.mullvad.net is unreachable directly: {direct_err}"
+    ));
+    let mut last_err = direct_err;
+    if let Some(proxy) = nm_proxy_from_dir(dir) {
+        log::info("  retrying the API through NodeMaven (the credentials setup saved)");
+        match probe_route(account, Some(&proxy)) {
+            Ok(()) => {
+                log::ok("  api.mullvad.net reachable through NodeMaven");
+                return Mullvad::with_defaults(account, Some(&proxy));
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    if let Some(sproxy) = surge_http_proxy() {
+        log::info(format!(
+            "  Surge's HTTP proxy answers on {sproxy} - trying it"
+        ));
+        match probe_route(account, Some(&sproxy)) {
+            Ok(()) => {
+                log::ok("  api.mullvad.net reachable through Surge's proxy");
+                return Mullvad::with_defaults(account, Some(&sproxy));
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    api_path_hint();
+    Err(Error::with_source(
+        "the Mullvad API is unreachable on every route (direct, NodeMaven, \
+         Surge 6152); `surgechain doctor --network` shows each one",
+        last_err,
+    ))
 }
 
 /// Relay list + the API client that fetched it, through the first route that
