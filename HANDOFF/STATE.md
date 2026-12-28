@@ -188,23 +188,24 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     trusted 45.83.223.193 probed 206, verdict POISONED DNS (reserved
     wording); honest answer → no flag, Works, rc=0; hosts restored.
     Files: src/net/health.rs (+3 unit tests), src/commands/mod.rs.
-40. IN PROGRESS (remaining files: HANDOFF/FINAL.md, HANDOFF/STATE.md) —
-    final write-up (last slice). Already landed in the cut-off run-25
-    session and audited here: RUNBOOK §10e reserved-answer paragraph +
-    §11f PATH-shadow note (8f69a27); TEST_PLAN step K + run-25 header
-    (3873f7e); CHANGELOG runs 24–25 (d654626); SOURCES rows (0097251).
-    Remaining: FINAL.md rewritten for runs 24–25, STATE done-update,
-    exact commands in the chat reply. NO binary deliverable (user builds
-    on macOS).
+40. DONE (run 26; final write-up, last slice) — RUNBOOK §10e reserved-
+    answer paragraph + §11f PATH-shadow note (8f69a27), TEST_PLAN step K
+    + run-25 header (3873f7e), CHANGELOG runs 24–25 (d654626), SOURCES
+    rows (0097251) all landed in the cut-off run-25 session and audited
+    complete here; run 26 added FINAL.md rewritten for runs 24–25
+    (5e5ccb8) + the SOURCES run-26 audit row (350c4ad). Checks green on
+    the final tree: build OK, 296/0, clippy/fmt clean; no code changed
+    this run. NO binary deliverable (user builds on macOS); exact
+    commands in the chat reply. PROJECT COMPLETE.
 
 ## NEXT ACTION
 
-Finish slice 40: rewrite HANDOFF/FINAL.md for runs 24–25 (changelog slices
-37–40, root causes PATH-shadow + reserved-answer hijack, device-check
-audit, assumptions, open problems, sources, untested A–K), then done:
-slice 40 with STATE updated in the same commit; exact commands in the chat
-reply. Outstanding user measurements: TEST_PLAN I/J/K; credential rotation
-+ history purge still open (user action).
+None for the agent — PROJECT COMPLETE. Outstanding USER actions:
+TEST_PLAN I/J/K measurements on the Mac (deep probe on the real hijacked
+resolver, install PATH-shadow check, empty-account registration, live
+NodeMaven fetch + handshake, auto-evict); credential rotation + git
+history purge (security, see Notes). If a new field failure arrives,
+reopen with a new run number and a session-start audit.
 
 ## How to check (fresh sandbox)
 
