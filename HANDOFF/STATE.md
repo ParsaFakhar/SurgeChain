@@ -178,15 +178,15 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     adds "took N.N s to bind" when it waited ≥1 s; the failure line says
     "NOT listening after 5 s". src/service.rs only. Tests: late listener on
     the 3rd look, budget expiry, already-up returns at once, budget sanity.
-35. IN PROGRESS (run 23; files: RUNBOOK.md, CHANGELOG.md,
-    HANDOFF/TEST_PLAN.md, HANDOFF/SOURCES.md, HANDOFF/FINAL.md,
-    HANDOFF/STATE.md) — final write-up: RUNBOOK §10e (connect-timeout
-    failure mode + deep-probe verdict table) + §11h (device slots /
-    auto-evict), TEST_PLAN run-23 header + steps I (macOS deep probe) and
-    J (auto-evict live), CHANGELOG runs 20–23, SOURCES rows, FINAL.md
-    rewritten for runs 20–23; exact pull/build/install/run + doctor
-    --network commands in the chat reply (credential placeholders). NO
-    binary deliverable (user builds on macOS).
+35. DONE (run 23; final write-up, last slice) — RUNBOOK §10e
+    (connect-timeout failure mode + deep-probe verdict table) + §11h
+    (device slots / auto-evict guardrails); TEST_PLAN run-23 header (288)
+    + steps I (macOS deep probe, hosts-poisoning rehearsal, late-bind) and
+    J (live auto-evict + variants); CHANGELOG runs 20–23 section; SOURCES
+    rows (LAST_RUN 47a77d3 design source, run-23 audit); FINAL.md rewritten
+    for runs 20–23. Checks green on the final code tree: build OK, 288/0,
+    clippy/fmt clean; docs-only commits after. NO binary deliverable (user
+    builds on macOS); exact commands in the chat reply. PROJECT COMPLETE.
 36. DONE (run 23; 288 tests green (+10), clippy/fmt clean) — device slots
     (LAST_RUN demand): when all 5 slots are full, setup frees one
     AUTOMATICALLY instead of stopping. auto_evict_target() picks the NEWEST
@@ -202,11 +202,10 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 35 — the LAST slice (IN PROGRESS): RUNBOOK §10e + §11h, TEST_PLAN
-run-23 header + steps I/J, CHANGELOG runs 20–23 section, SOURCES rows,
-FINAL.md rewrite, STATE update; then the chat reply with exact
-pull/build/install/run + doctor --network commands (credential
-placeholders) and "PROJECT COMPLETE".
+None — all slices DONE, PROJECT COMPLETE (run 23). If reopened: the user's
+macOS results for TEST_PLAN I (which filtering verdict his network gives)
+and J (live auto-evict) are the outstanding measurements; the credential
+rotation + history purge is the outstanding user action.
 
 ## How to check (fresh sandbox)
 
