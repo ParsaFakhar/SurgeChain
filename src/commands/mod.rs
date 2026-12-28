@@ -180,6 +180,17 @@ fn rewrite_conf(s: &State) -> Result<()> {
     Ok(())
 }
 
+/// Commit a relay/session change: rewrite the Surge profile FIRST, save
+/// state.json only after the rewrite succeeded. The old save-first order
+/// let a failed rewrite diverge state.json (new relay) from the profile
+/// (old peer): the shim restarted onto the new relay while Surge kept the
+/// old one, and the chain broke (field report 2026-12-28). On failure
+/// nothing is saved and the chain stays on the old relay/session.
+pub fn commit_conf_then_state(dir: &Path, s: &State) -> Result<()> {
+    rewrite_conf(s)?;
+    state::save(dir, s)
+}
+
 /// Python `_verify`: WireGuard probe through the shim + NodeMaven egress
 /// check. `quick` skips the data-plane DNS wait and the proxy check.
 fn verify(s: &State, timeout: f64, no_wg_check: bool, no_proxy_check: bool, quick: bool) -> bool {
@@ -1284,11 +1295,10 @@ fn rotate(a: RotateArgs) -> Result<i32> {
     s.nodemaven.sid = sid.clone();
     s.nodemaven.base_user = base;
     s.nodemaven.password = pwd;
-    state::save(&dir, &s)?;
     log::info(format!("new session {sid}"));
     log::info(format!("username: {}", s.nodemaven.username));
+    commit_conf_then_state(&dir, &s)?;
     if s.conf_path.is_some() {
-        rewrite_conf(&s)?;
         log::info("reload the profile in Surge");
     }
     if !a.nm.no_proxy_check {
@@ -1349,12 +1359,11 @@ fn relay(a: RelayArgs) -> Result<i32> {
         s.bridge.tcp_ports = ports.clone();
         s.relay.tcp_port = ports[0];
     }
-    state::save(&dir, &s)?;
     log::info(format!(
         "relay → {} ({}) tcp {}",
         r.hostname, r.ipv4_addr_in, s.relay.tcp_port
     ));
-    rewrite_conf(&s)?;
+    commit_conf_then_state(&dir, &s)?;
     // The shim must reconnect to the NEW relay: restart an installed agent.
     // When none was ever installed, install one instead of a silent no-op
     // (field report 2026-12-24: `service install` had to be run by hand).
