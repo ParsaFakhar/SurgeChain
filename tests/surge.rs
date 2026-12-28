@@ -394,6 +394,18 @@ fn unterminated_live_block_rebuilds_from_the_newest_clean_backup() {
 }
 
 #[test]
+fn a_missing_mid_file_close_is_refused_not_swallowed() {
+    // The first block's close is dropped; a later block's close would
+    // "balance" the raw marker count. Merging must refuse, never silently
+    // strip the user's lines between the blocks.
+    let good = render_full(&params()).unwrap();
+    let bad = good.replacen(MARKER_CLOSE, "# <<< marker lost", 1);
+    assert_ne!(good, bad);
+    let err = merge_profile(&bad, &params()).unwrap_err();
+    assert!(err.to_string().contains("unterminated"), "{err}");
+}
+
+#[test]
 fn unterminated_live_block_without_a_clean_backup_still_refuses() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Test.conf");

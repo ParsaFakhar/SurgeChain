@@ -303,7 +303,17 @@ fn strip_managed(lines: &mut Vec<String>) -> Result<()> {
     let mut in_block = false;
     for l in lines.drain(..) {
         let t = l.trim();
-        if !in_block && t == MARKER_OPEN {
+        if t == MARKER_OPEN {
+            // A second open before the close means a closing marker was
+            // dropped mid-file: pairing this open with a LATER block's close
+            // would silently swallow the user's lines between the blocks.
+            if in_block {
+                return Err(Error::user(
+                    "unterminated surgechain managed block in the profile (a closing \
+                     marker is missing); refusing to rewrite \
+                     (restore the closing marker or the backup first)",
+                ));
+            }
             in_block = true;
             continue;
         }
@@ -541,11 +551,28 @@ pub fn remove_managed(existing: &str, p: &ProfileParams) -> Result<String> {
     Ok(lines.concat())
 }
 
-/// Are the managed-block markers balanced? `strip_managed`'s only failure is
-/// an unterminated block, so this is a side-effect-free corruption probe.
+/// Are the managed-block markers strictly alternating open→close? A dropped
+/// closing marker must count as corruption even when a later block's close
+/// would "balance" the raw marker count — pairing across blocks swallows the
+/// user's lines between them. A stray close outside a block is corruption
+/// too (Surge mangled the file), though it is harmless to strip.
 fn managed_blocks_balanced(content: &str) -> bool {
-    let mut lines = split_lines(content);
-    strip_managed(&mut lines).is_ok()
+    let mut in_block = false;
+    for l in split_lines(content) {
+        let t = l.trim();
+        if t == MARKER_OPEN {
+            if in_block {
+                return false;
+            }
+            in_block = true;
+        } else if t == MARKER_CLOSE {
+            if !in_block {
+                return false;
+            }
+            in_block = false;
+        }
+    }
+    !in_block
 }
 
 /// The newest sibling backup (`<name>.bak-<stamp>[-N]`) whose managed blocks
