@@ -1,8 +1,49 @@
-# STATE — Run 23
+# STATE — Run 24
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
+
+## Session-start audit (run 24, confirmed from git + checks)
+
+- Last `done:` = 2c94513 (slice 35, PROJECT COMPLETE run 23). Unchecked range
+  2c94513..HEAD = ONLY ed5379b (user rewrote LAST_RUN.md, +271/-123). Only
+  HANDOFF/ changed → nothing to repair. Reopened by the new field transcript
+  (2026-12-28T19:14:50Z, user ZuanZuan, "still the same old issue").
+- Baseline green BEFORE any code change: build OK, 288 tests / 0 failed,
+  clippy -D warnings clean, fmt clean (stable 1.101.0). cc + pgrep present;
+  rustup installed fresh; 8 GB RAM / 4 cores.
+- CONFIRMED from the transcript data: system DNS answers api.mullvad.net →
+  **10.10.34.36** (RFC1918 private). A public API name can never legitimately
+  resolve there → hijacked/poisoned answer (or a hosts-file entry). The real
+  answer is 45.83.223.193 (SOURCES, run 20). Connecting to 10.10.34.36
+  blackholes → ~75 s → os error 60. This is the direct-route root cause.
+- CONFIRMED from code: net::client ALWAYS sets CONNECT_TIMEOUT=10 s; doctor
+  routes use probe_api (12 s, Range bytes=0-0, no retry); deep_probe prints a
+  "deep probe:" section whenever api DNS resolves. The transcript's doctor
+  shows a 75004 ms direct FULL GET, 90003 ms NodeMaven send timeout, 180411 ms
+  body timeout with "retrying once", and NO deep-probe section → that output
+  CANNOT come from the current code; it is pre-slice-32/33 behavior (runs
+  17–20). Yet the same transcript's `install` prints "took 1.2 s to bind"
+  (slice 34, run 22) → the freshly built ./target/release/surgechain IS
+  current.
+- PROBABLE (strong, two independent signals): plain `surgechain` after
+  install resolves to an OLDER copy earlier on PATH (e.g. ~/bin/surgechain
+  shadowing ~/.local/bin). install::pick_dir prefers the agent's dir /
+  ~/.local/bin and NEVER checks which copy the shell actually finds; no
+  shadow detection exists anywhere (grep confirmed). This explains the old
+  doctor/setup/verify behavior AND verify's "the LaunchAgent runs a different
+  build: ~/.local/bin/surgechain" (the old exe comparing itself to the agent's
+  new copy) AND "still the same old issue" despite the fixes being built.
+- UNVERIFIED here (macOS/live): whether the CURRENT code's relay fetch through
+  NodeMaven succeeds on that network (the transcript timeouts are the OLD
+  binary's); the verify handshake failure / bridge.log refusals+timeouts to
+  141.98.253.165:443/80/5001 (relay TCP ports blocked, or the device gone).
+  TEST_PLAN steps added in slice 40.
+- LAST_RUN/TASK demands → slices: "pinpoint what went wrong / add debug" → 39
+  (decisive private-answer hijack detection); "as little manual checks as
+  possible, make it get running" → 38 (install defeats PATH shadowing
+  automatically; doctor/verify explain it).
 
 ## Session-start audit (run 23, confirmed from git + checks)
 
@@ -26,80 +67,23 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
   had cc + pgrep; rustup installed fresh. 8 GB RAM / 4 cores (no OOM caveat
   this run).
 
-## Session-start audit (run 22, confirmed from git + checks)
+## Earlier audits (runs 20–22, compressed; details in SOURCES/FINAL/CHANGELOG)
 
-- Last `done:` = f82cbc5 (slice 32, 255 tests). Unchecked range f82cbc5..HEAD
-  = 5b435a4 (STATE-only: slice 33 declared IN PROGRESS, NO code) + 21a99ed
-  (user added one paragraph to LAST_RUN.md). Files changed: only
-  HANDOFF/STATE.md + HANDOFF/LAST_RUN.md → nothing outside HANDOFF/ changed,
-  nothing to repair; slice 33 is still declared-but-unimplemented.
-- Baseline re-run green: build OK, 255 tests / 0 failed, clippy -D warnings
-  clean, fmt clean (stable 1.101.0). Sandbox caveat: `pgrep` (procps) was
-  MISSING at first → `commands::tests::the_daemon_alone_is_not_the_app`
-  failed ("the fake daemon must be visible") because pgrep_exact shells out
-  to `pgrep`; `apt-get install procps` fixed it. Not a code regression.
-- New demand in LAST_RUN (21a99ed): "no device is registered on mullvad
-  during this terminal session … make sure the order is right … if 5 slots
-  are full, the latest should automatically gets kicked out and then login
-  with the new device" → slice 36 (conflicts with the A7/A8 decision that
-  eviction is NEVER automatic; see Notes).
-- Slice 34 claim re-confirmed in code: service.rs report_shim sleeps a fixed
-  700 ms then checks shim_listening ONCE (lines 217-234).
-
-## Session-start audit (run 21, confirmed from git + checks)
-
-- Last `done:` was bd60931 (slice 31). Unchecked range bd60931..HEAD = ONLY
-  7c32233, whose diff is a single STATE.md line marking slice 32 IN PROGRESS.
-  The wip MESSAGE names code (connect_timeout, send-phase retry, Range probe,
-  doctor routes, tests/mullvad.rs harness) but NO code was written — git is
-  the evidence. Slice 32 is declared-but-unimplemented; implementing this run.
-- Nothing outside HANDOFF/ changed → nothing to repair. Baseline re-run green:
-  247 tests / 0 failed, clippy -D warnings clean, fmt clean (stable 1.101.0).
-- Slice 34 root cause CONFIRMED in code: service.rs `report_shim` sleeps a
-  fixed 700 ms then checks `shim_listening` ONCE → check-too-early race matches
-  the transcript ("did not stay up" then a second restart succeeds). Fix =
-  bounded poll (~5 s) before declaring failure.
-- Toolchain note: reqwest is the BLOCKING client (Cargo.toml features
+- Run 22: unchecked range was HANDOFF-only (slice 33 declared, no code).
+  Baseline 255/0 green. Sandbox needs `apt-get install -y procps` (pgrep) +
+  `build-essential` (cc); 1 GB RAM → release builds can OOM silently, re-run
+  or CARGO_BUILD_JOBS=1. New LAST_RUN demand → slice 36 (auto-evict).
+- Run 21: unchecked range was a STATE-only slice-32 declaration (no code).
+  Baseline 247/0 green. reqwest is the BLOCKING client (Cargo.toml
   "blocking"); connect_timeout/timeout are blocking ClientBuilder methods.
-
-## Session-start audit (run 20, confirmed from git + checks)
-
-- Last `done:` was c819ceb (slice 29, PROJECT COMPLETE). Unchecked range
-  c819ceb..HEAD = ONLY the user's LAST_RUN update (35ca652). No code
-  changed. Baseline re-run: 247 tests / 0 failed, clippy -D warnings clean,
-  fmt clean (stable 1.101.0). Nothing to repair.
-- NEW field failure (transcript 2026-12-26T01:49:45Z, user johanvillibert):
-  direct api.mullvad.net now fails with `client error (Connect): tcp
-  connect error: Operation timed out (os error 60)` — a TCP CONNECT
-  timeout, NOT the old body-read timeout and NOT a resolution failure.
-  NodeMaven auth check passed (GB/BT exit), but the NodeMaven relay retry
-  ALSO timed out, in the SEND phase ("error sending request … operation
-  timed out"), which send_text never retries (only body-read timeouts).
-  Slice-27 daemon-only hint worked live (confirmed). state.json exists
-  (device 'better diver', no-osl-wg-103) but no relays.json cache (state
-  predates slice 26; no successful fetch since) so the cache fallback
-  could not fire. `install` twice reported "bridge did not stay up" then
-  self-healed via a second restart (possible check-too-early race).
-- Hidden assumptions found in code (read this run, all confirmed):
-  (1) net::build sets NO connect_timeout — a blackholed IP stalls ~75 s
-  until macOS kills the connect (os error 60); the 90 s relay timeout is
-  longer, so the OS error surfaces. (2) "the name resolved, so DNS is
-  fine" is FALSE — a POISONED answer also resolves; connect-timeout to the
-  resolved IP is exactly what poisoning looks like, and nothing compares
-  the system answer with a trusted resolver. (3) doctor --network never
-  TCP-probes the RESOLVED api IPs (only 1.1.1.1/9.9.9.9), so it cannot
-  separate poisoning / IP-block / SNI-filter / broken-IPv6. (4) GET retry
-  covers body-read timeouts only, not send-phase timeouts. (5) no
-  IPv4/IPv6 labeling anywhere; a broken IPv6 path gives this exact error.
-- LAST_RUN demands -> slices: "write debugs, test, confirm why this error
-  keeps happening, search online if you have to" -> 31 (research) + 32
-  (client fixes) + 33 (doctor --network deep probe); "build on macOS, no
-  binary hand-off" -> 35 (docs + commands in reply).
-- SECURITY: the new LAST_RUN transcript contains what look like REAL
-  credentials (Mullvad account + NodeMaven password), now in PUBLIC git
-  history (35ca652). The earlier "creds are mock" statement applied to the
-  previous transcript, not this one. Never copy them into agent files or
-  replies; user must rotate + purge (see Notes).
+- Run 20: reopened by field failure 2026-12-26 (johanvillibert): direct
+  api.mullvad.net TCP CONNECT timeout (os error 60), NodeMaven send-phase
+  timeout (not retried then), no relays.json cache so fallback could not
+  fire. Confirmed hidden assumptions: no connect_timeout; "resolved = DNS
+  fine" is false (poisoned answers resolve); doctor never probed the resolved
+  IPs; GET retry covered body-read only; no IPv4/IPv6 labeling. → slices
+  31/32/33. SECURITY: that transcript's creds look real and are in PUBLIC
+  history (35ca652); rotate + purge (user action).
 
 ## Slices
 
@@ -200,12 +184,31 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     src/mullvad/mod.rs, src/cli.rs, src/commands/mod.rs, tests/mullvad.rs.
     Live full-account behavior is macOS/live-API only (TEST_PLAN J).
 
+37. DONE (run 24) — session-start audit above; baseline 288/0 + clippy/fmt
+    green; unchecked range was the user's LAST_RUN rewrite only.
+38. TODO — install defeats PATH shadowing: find the FIRST `surgechain` on
+    PATH; when it shadows the chosen dest and its dir is writable (regular
+    file, not a symlink), install THERE (atomic overwrite of the stale copy)
+    and repoint the agent, so plain `surgechain` runs the new build with zero
+    manual steps; otherwise warn with the exact fix. doctor: note the
+    shadowing copy. verify stale_warning: name the PATH winner and do not
+    advise downgrading a newer agent copy. Files: src/install.rs,
+    src/deploy.rs, tests/install.rs, tests/doctor.rs.
+39. TODO — doctor --network flags a private/reserved system answer (the
+    10.10.34.36 hijack): mark the DNS line, print the hijack explanation in
+    deep_probe, and verdict PoisonedDns for an all-reserved answer with a dead
+    connect EVEN without a trusted DoH view. Files: src/net/health.rs,
+    src/commands/mod.rs, tests.
+40. TODO — final write-up (last slice): RUNBOOK + TEST_PLAN (new-binary doctor
+    verdict, PATH-shadow check, live NodeMaven fetch, handshake) + CHANGELOG
+    runs 24 + SOURCES rows + FINAL.md + STATE; exact commands in the chat
+    reply. NO binary deliverable (user builds on macOS).
+
 ## NEXT ACTION
 
-None — all slices DONE, PROJECT COMPLETE (run 23). If reopened: the user's
-macOS results for TEST_PLAN I (which filtering verdict his network gives)
-and J (live auto-evict) are the outstanding measurements; the credential
-rotation + history purge is the outstanding user action.
+Slice 38 (install PATH-shadow defeat). Then 39, then 40 (final write-up).
+Outstanding user measurements: TEST_PLAN I/J (run 23) + the new run-24 steps;
+credential rotation + history purge still open (user action).
 
 ## How to check (fresh sandbox)
 
@@ -215,6 +218,9 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
+Run 24: baseline green at session start (288 tests / 0 failed, clippy/fmt
+clean, stable 1.101.0); unchecked range was the user's LAST_RUN rewrite only.
+cc + pgrep already present; only rustup needed installing.
 Run 23: baseline green at session start (278 tests / 0 failed, clippy/fmt
 clean, stable 1.101.0); unchecked range was HANDOFF-only (slice 36 declared,
 no code). cc + pgrep already present; only rustup needed installing.
@@ -232,6 +238,19 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
 ## Notes
 
+- Run 24, root cause of "still the same old issue": the user's checkout IS
+  current (the build prints slice-34 lines) but plain `surgechain` runs an
+  OLDER copy earlier on PATH. The fixes (connect_timeout, send retry, deep
+  probe, auto-evict) never executed in their doctor/setup/verify. Slice 38
+  makes install overwrite the shadowing copy automatically. The direct-route
+  failure itself is a hijacked DNS answer (10.10.34.36, private) — slice 39
+  makes doctor say so decisively. The NodeMaven route resolves remotely
+  (socks5h) so it bypasses the hijack; whether its 753 KB relay fetch succeeds
+  on that network with the CURRENT code is the open live measurement.
+- Run 24, security: the new transcript's account '1234567890123456' is an
+  obvious placeholder; the user states creds are mock/auto-replaced on push
+  (unverified). The NodeMaven password string still looks real — never copy
+  it into agent files/replies; rotation + history purge remain user actions.
 - Run 23: the A7/A8 "eviction is NEVER automatic" conflict is RESOLVED by the
   user's own LAST_RUN edit (47a77d3): it pastes the intended auto-evict code,
   so auto-evict-by-default for `setup` is the demanded behavior. Guardrails
