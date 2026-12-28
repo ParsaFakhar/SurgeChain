@@ -1,8 +1,30 @@
-# STATE — Run 22
+# STATE — Run 23
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
+
+## Session-start audit (run 23, confirmed from git + checks)
+
+- Last `done:` = 10daf19 (slice 34, 278 tests). Unchecked range 10daf19..HEAD
+  = cc07d8f (STATE-only: slice 36 declared IN PROGRESS, NO code — `git show
+  --stat` proves it) + 47a77d3 (user replaced LAST_RUN.md). Only HANDOFF/
+  changed → nothing to repair.
+- LAST_RUN.md quotes the cut-off session's edits to src/mullvad/mod.rs
+  (RegisterOptions.auto_evict/keep, auto_evict_target, full-slot branch).
+  CONFIRMED absent from the code (grep: no auto_evict anywhere in src/ or
+  tests/). Those edits were chat-only and lost; slice 36 is
+  declared-but-unimplemented. Implementing this run with that same design —
+  the user pasted it into LAST_RUN, which settles the A7/A8 conflict in
+  favor of auto-evict-by-default for `setup` with a `--no-auto-evict` opt-out.
+- Order demand re-verified in code: NodeMaven preflight (commands/mod.rs
+  ~450) → relay list (~483, before any device call) → register_device
+  (devices → me → reuse → evict → create). A full account currently errors
+  with nothing registered; slice 36 makes it free a slot and register.
+- Baseline green BEFORE any code change: build OK, 278 tests / 0 failed,
+  clippy -D warnings clean, fmt clean (stable 1.101.0). This sandbox already
+  had cc + pgrep; rustup installed fresh. 8 GB RAM / 4 cores (no OOM caveat
+  this run).
 
 ## Session-start audit (run 22, confirmed from git + checks)
 
@@ -161,7 +183,7 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     run 20, SOURCES rows, FINAL/STATE updates; exact pull/build/install/
     run + doctor --network commands in the chat reply (credential
     placeholders). NO binary deliverable (user builds on macOS).
-36. IN PROGRESS (run 22; files: src/mullvad/mod.rs, src/cli.rs,
+36. IN PROGRESS (run 23; files: src/mullvad/mod.rs, src/cli.rs,
     src/commands/mod.rs, tests/mullvad.rs) — device slots (LAST_RUN demand):
     when all 5 slots are full, free one AUTOMATICALLY instead of stopping.
     Design: auto_evict_target() picks the NEWEST device that is not the one
@@ -172,12 +194,13 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 36 (IN PROGRESS; files: src/mullvad/mod.rs, src/cli.rs,
-src/commands/mod.rs, tests/mullvad.rs): auto-evict on a full device list
-(newest device not in use here), `--no-auto-evict` opt-out, tests against
-the fake API. Then 35 — the LAST slice, the final write-up (RUNBOOK
-connect-timeout section + verdict table, TEST_PLAN step I, CHANGELOG run
-20-22, FINAL.md, commands in the chat reply; user builds on macOS).
+Implement slice 36 (run 23; the run-22 wip declared it but wrote NO code):
+RegisterOptions.auto_evict + keep, auto_evict_target(), full-slot branch in
+register_device, `--no-auto-evict` in SetupArgs, setup wiring (keep =
+state.json device_id), tests in tests/mullvad.rs. Then 35 — the LAST slice,
+the final write-up (RUNBOOK connect-timeout section + verdict table,
+TEST_PLAN step I, CHANGELOG runs 20-23, FINAL.md, commands in the chat
+reply; user builds on macOS).
 
 ## How to check (fresh sandbox)
 
@@ -187,6 +210,9 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
+Run 23: baseline green at session start (278 tests / 0 failed, clippy/fmt
+clean, stable 1.101.0); unchecked range was HANDOFF-only (slice 36 declared,
+no code). cc + pgrep already present; only rustup needed installing.
 Run 22: baseline green at session start (255 tests / 0 failed, clippy/fmt
 clean, stable 1.101.0); unchecked range was HANDOFF-only. Sandbox needs
 `apt-get install -y procps` (pgrep) AND a C linker (`build-essential`), else
@@ -201,6 +227,17 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
 ## Notes
 
+- Run 23: the A7/A8 "eviction is NEVER automatic" conflict is RESOLVED by the
+  user's own LAST_RUN edit (47a77d3): it pastes the intended auto-evict code,
+  so auto-evict-by-default for `setup` is the demanded behavior. Guardrails
+  kept: the device state.json points at is NEVER auto-evicted (`keep`);
+  explicit `--evict <id> --yes` still wins; `--no-auto-evict` restores the
+  old refuse; the deletion is logged loudly with the device name/id.
+  `RegisterOptions::default()` stays safe (auto_evict=false) so other callers
+  and the A7/A8 regression tests keep their meaning.
+- Run 23, lost-work pattern (third time): chat-claimed edits are not work
+  until pushed. The run-22 session's mullvad/mod.rs edits existed only in the
+  chat transcript; the user rescued them by pasting into LAST_RUN.md.
 - Run 22, sandbox facts: 1 GB RAM — `cargo test --release` builds can die with
   a bare "error: could not compile `surgechain` (lib)" (rustc OOM, no message);
   re-run or use `CARGO_BUILD_JOBS=1`, it passes. Also needs
