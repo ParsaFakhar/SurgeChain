@@ -918,7 +918,9 @@ fn deep_probe(cfg: &config::Config, api: &crate::net::health::Resolved) {
             reserved.join(", ")
         ));
         log::error("  this is a HIJACKED answer (an /etc/hosts entry or poisoned DNS), not a block: connecting there blackholes → os error 60");
-        log::info("  next: check `grep -i mullvad /etc/hosts` and the router/ISP resolver; the NodeMaven");
+        log::info(
+            "  next: check `grep -i mullvad /etc/hosts` and the router/ISP resolver; the NodeMaven",
+        );
         log::info("        route resolves remotely (socks5h), so it bypasses this hijack — `setup` retries through it");
     }
 

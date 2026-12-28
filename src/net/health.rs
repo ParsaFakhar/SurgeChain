@@ -1019,14 +1019,21 @@ mod tests {
         };
         let s = hijacked.summary();
         assert!(s.contains("10.10.34.36"), "{s}");
-        assert!(s.contains("RESERVED/PRIVATE") && s.contains("hijacked"), "{s}");
+        assert!(
+            s.contains("RESERVED/PRIVATE") && s.contains("hijacked"),
+            "{s}"
+        );
         let honest = Resolved {
             host: API_HOST.into(),
             addrs: vec!["45.83.223.193".parse().unwrap()],
             error: None,
             ms: 4,
         };
-        assert!(!honest.summary().contains("RESERVED"), "{}", honest.summary());
+        assert!(
+            !honest.summary().contains("RESERVED"),
+            "{}",
+            honest.summary()
+        );
     }
 
     #[test]
@@ -1049,8 +1056,20 @@ mod tests {
             "45.83.223.193".parse().unwrap(),
         ];
         let both_dead = vec![
-            report("10.10.34.36", true, false, false, Some(probe(None, Phase::Connect))),
-            report("45.83.223.193", true, false, false, Some(probe(None, Phase::Connect))),
+            report(
+                "10.10.34.36",
+                true,
+                false,
+                false,
+                Some(probe(None, Phase::Connect)),
+            ),
+            report(
+                "45.83.223.193",
+                true,
+                false,
+                false,
+                Some(probe(None, Phase::Connect)),
+            ),
         ];
         assert_eq!(verdict(&mixed, None, &both_dead), Verdict::IpBlocked);
         // A working address still wins over the reserved flag (order: Works
