@@ -541,9 +541,53 @@ pub fn remove_managed(existing: &str, p: &ProfileParams) -> Result<String> {
     Ok(lines.concat())
 }
 
+/// Are the managed-block markers balanced? `strip_managed`'s only failure is
+/// an unterminated block, so this is a side-effect-free corruption probe.
+fn managed_blocks_balanced(content: &str) -> bool {
+    let mut lines = split_lines(content);
+    strip_managed(&mut lines).is_ok()
+}
+
+/// The newest sibling backup (`<name>.bak-<stamp>[-N]`) whose managed blocks
+/// are balanced. The stamp is fixed-width `YYYYMMDD-HHMMSS`, so a lexical
+/// sort is chronological; the `-N` duplicate suffix sorts after its base.
+/// Used to rebuild a corrupted live profile from the tool's own last-good
+/// copy instead of dead-ending (field report 2026-12-28: Surge rewrote the
+/// profile and dropped a closing marker, so `relay` refused to rewrite).
+fn newest_clean_backup(path: &Path) -> Option<(PathBuf, String)> {
+    let name = path.file_name()?.to_string_lossy().to_string();
+    let prefix = format!("{name}.bak-");
+    let dir = path.parent()?;
+    let mut candidates: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.is_file()
+                && p.file_name()
+                    .map(|n| n.to_string_lossy().starts_with(&prefix))
+                    .unwrap_or(false)
+        })
+        .collect();
+    candidates.sort();
+    candidates.reverse();
+    for cand in candidates {
+        if let Ok(content) = read_text(&cand, MAX_PROFILE) {
+            if managed_blocks_balanced(&content) {
+                return Some((cand, content));
+            }
+        }
+    }
+    None
+}
+
 /// Merge + backup + atomic write. The file mode is preserved but NEVER wider
 /// than 0600 (it contains the private key and the proxy password); a new file
 /// is created 0600. Returns the backup path when one was made.
+///
+/// If the live profile's managed block is unterminated (an external editor —
+/// Surge on save/activate — dropped a closing marker), recover from the
+/// newest balanced backup rather than refusing: the corrupted live file is
+/// still backed up before the overwrite, so nothing the user wrote is lost.
 pub fn write_profile(path: &Path, p: &ProfileParams) -> Result<Option<PathBuf>> {
     let existed = path.exists();
     let existing = if existed {
@@ -551,7 +595,22 @@ pub fn write_profile(path: &Path, p: &ProfileParams) -> Result<Option<PathBuf>> 
     } else {
         String::new()
     };
-    let merged = merge_profile(&existing, p)?;
+    let merged = if existed && !managed_blocks_balanced(&existing) {
+        match newest_clean_backup(path) {
+            Some((bak, base)) => {
+                log::warn(format!(
+                    "the profile's managed block is unterminated (Surge may have rewritten it on \
+                     save); rebuilding from the last-good backup {} — the corrupted file is backed \
+                     up too, so your own edits are recoverable",
+                    bak.display()
+                ));
+                merge_profile(&base, p)?
+            }
+            None => merge_profile(&existing, p)?,
+        }
+    } else {
+        merge_profile(&existing, p)?
+    };
     let old_mode = mode_of(path).unwrap_or(MODE_SECRET);
     let backup = if existed {
         Some(backup_with_stamp(path, &stamp_compact(), old_mode)?)
