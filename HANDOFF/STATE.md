@@ -178,29 +178,35 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     adds "took N.N s to bind" when it waited ≥1 s; the failure line says
     "NOT listening after 5 s". src/service.rs only. Tests: late listener on
     the 3rd look, budget expiry, already-up returns at once, budget sanity.
-35. TODO — final write-up: RUNBOOK new section (connect-timeout failure
-    mode + verdict table), TEST_PLAN step I (macOS deep probe), CHANGELOG
-    run 20, SOURCES rows, FINAL/STATE updates; exact pull/build/install/
-    run + doctor --network commands in the chat reply (credential
-    placeholders). NO binary deliverable (user builds on macOS).
-36. IN PROGRESS (run 23; files: src/mullvad/mod.rs, src/cli.rs,
-    src/commands/mod.rs, tests/mullvad.rs) — device slots (LAST_RUN demand):
-    when all 5 slots are full, free one AUTOMATICALLY instead of stopping.
-    Design: auto_evict_target() picks the NEWEST device that is not the one
-    state.json is using (a previous run's leftover), deletes it with a loud
-    warning, then creates the new device. `--evict <id> --yes` still wins;
-    `--no-auto-evict` restores the A7/A8 refuse. Order re-checked: NodeMaven
-    preflight → relay list → devices/me → reuse/evict → create → profile.
+35. IN PROGRESS (run 23; files: RUNBOOK.md, CHANGELOG.md,
+    HANDOFF/TEST_PLAN.md, HANDOFF/SOURCES.md, HANDOFF/FINAL.md,
+    HANDOFF/STATE.md) — final write-up: RUNBOOK §10e (connect-timeout
+    failure mode + deep-probe verdict table) + §11h (device slots /
+    auto-evict), TEST_PLAN run-23 header + steps I (macOS deep probe) and
+    J (auto-evict live), CHANGELOG runs 20–23, SOURCES rows, FINAL.md
+    rewritten for runs 20–23; exact pull/build/install/run + doctor
+    --network commands in the chat reply (credential placeholders). NO
+    binary deliverable (user builds on macOS).
+36. DONE (run 23; 288 tests green (+10), clippy/fmt clean) — device slots
+    (LAST_RUN demand): when all 5 slots are full, setup frees one
+    AUTOMATICALLY instead of stopping. auto_evict_target() picks the NEWEST
+    device that is not the one state.json is using (keep, matched by id or
+    name; dated before undated, id tie-break), register_device deletes it
+    with a loud warning (no --yes needed for the auto path), then creates.
+    `--evict <id> --yes` still wins; `--no-auto-evict` restores the A7/A8
+    refuse; RegisterOptions::default() stays safe. Setup wires
+    keep=state.json device_id. Order re-verified: NodeMaven preflight →
+    relay list → devices/me → reuse/evict → create → profile. Files:
+    src/mullvad/mod.rs, src/cli.rs, src/commands/mod.rs, tests/mullvad.rs.
+    Live full-account behavior is macOS/live-API only (TEST_PLAN J).
 
 ## NEXT ACTION
 
-Implement slice 36 (run 23; the run-22 wip declared it but wrote NO code):
-RegisterOptions.auto_evict + keep, auto_evict_target(), full-slot branch in
-register_device, `--no-auto-evict` in SetupArgs, setup wiring (keep =
-state.json device_id), tests in tests/mullvad.rs. Then 35 — the LAST slice,
-the final write-up (RUNBOOK connect-timeout section + verdict table,
-TEST_PLAN step I, CHANGELOG runs 20-23, FINAL.md, commands in the chat
-reply; user builds on macOS).
+Slice 35 — the LAST slice (IN PROGRESS): RUNBOOK §10e + §11h, TEST_PLAN
+run-23 header + steps I/J, CHANGELOG runs 20–23 section, SOURCES rows,
+FINAL.md rewrite, STATE update; then the chat reply with exact
+pull/build/install/run + doctor --network commands (credential
+placeholders) and "PROJECT COMPLETE".
 
 ## How to check (fresh sandbox)
 
