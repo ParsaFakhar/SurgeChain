@@ -213,23 +213,63 @@ pub fn job_facts() -> Option<JobFacts> {
     }
 }
 
+/// How long `report_shim` waits for the shim's UDP port to appear after a
+/// launchctl start/restart, and how often it looks while waiting.
+const SHIM_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+const SHIM_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
 /// Give launchd a moment, then report whether the shim is really bound.
+///
+/// Field report 2026-12-26 (HANDOFF/LAST_RUN.md): `install` printed "shim:
+/// udp/51820 is NOT listening - the bridge did not stay up", and the very
+/// next `service status` — which restarts a dead shim — found it listening
+/// with a new pid. The old code slept a fixed 700 ms and then looked ONCE,
+/// so a shim that comes up a moment later was reported as dead. One check
+/// cannot tell "not yet" from "never": this polls up to 5 s.
 fn report_shim(state_dir: &Path) {
     let port = state::load(state_dir)
         .map(|s| s.bridge.listen_port)
         .unwrap_or(crate::DEFAULT_LOCAL_UDP);
-    std::thread::sleep(std::time::Duration::from_millis(700));
-    match shim_listening(port) {
-        Some(who) => log::ok(format!("  shim: udp/{port} listening ({who})")),
+    match poll_until(|| shim_listening(port), SHIM_WAIT, SHIM_POLL) {
+        Some((who, took)) => {
+            let slow = if took >= std::time::Duration::from_secs(1) {
+                format!(", took {:.1} s to bind", took.as_secs_f32())
+            } else {
+                String::new()
+            };
+            log::ok(format!("  shim: udp/{port} listening ({who}){slow}"))
+        }
         None => {
             log::warn(format!(
-                "  shim: udp/{port} is NOT listening - the bridge did not stay up.",
+                "  shim: udp/{port} is NOT listening after {:.0} s - the bridge did not stay up.",
+                SHIM_WAIT.as_secs_f32()
             ));
             log::info(format!(
                 "  next: `surgechain service status`, then read {}",
                 state_dir.join("bridge.log").display()
             ));
         }
+    }
+}
+
+/// Poll `probe` until it answers, or `budget` runs out. Returns the answer
+/// and how long it took. Pulled out of `report_shim` so a test can drive it
+/// with a probe that answers late (and one that never does).
+pub fn poll_until<T>(
+    mut probe: impl FnMut() -> Option<T>,
+    budget: std::time::Duration,
+    every: std::time::Duration,
+) -> Option<(T, std::time::Duration)> {
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(v) = probe() {
+            return Some((v, started.elapsed()));
+        }
+        let left = budget.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return None;
+        }
+        std::thread::sleep(every.min(left));
     }
 }
 
@@ -549,6 +589,65 @@ mod tests {
     fn restart_kickstarts_with_k() {
         let a = argv_for("restart", 501, Path::new("/tmp/x.plist")).unwrap();
         assert_eq!(a, vec!["kickstart", "-k", "gui/501/net.surgechain.udp2tcp"]);
+    }
+
+    /// Field report 2026-12-26: "the bridge did not stay up" right after a
+    /// restart, then a second look found it listening. The check must wait
+    /// for a late listener instead of failing on the first look.
+    #[test]
+    fn the_shim_check_waits_for_a_late_listener() {
+        let mut looks = 0;
+        let got = poll_until(
+            || {
+                looks += 1;
+                if looks >= 3 {
+                    Some("surgechai pid 1")
+                } else {
+                    None
+                }
+            },
+            std::time::Duration::from_secs(2),
+            std::time::Duration::from_millis(10),
+        );
+        let (who, took) = got.expect("a listener on the third look must be found");
+        assert_eq!(who, "surgechai pid 1");
+        assert_eq!(looks, 3, "it must not give up on the first miss");
+        assert!(took < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn the_shim_check_gives_up_only_after_the_budget() {
+        let started = std::time::Instant::now();
+        let got: Option<(&str, std::time::Duration)> = poll_until(
+            || None,
+            std::time::Duration::from_millis(150),
+            std::time::Duration::from_millis(20),
+        );
+        assert!(got.is_none());
+        let took = started.elapsed();
+        assert!(took >= std::time::Duration::from_millis(150), "{took:?}");
+        assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+    }
+
+    #[test]
+    fn a_listener_that_is_already_up_is_reported_at_once() {
+        let (who, took) = poll_until(
+            || Some("surgechai pid 2"),
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_millis(100),
+        )
+        .unwrap();
+        assert_eq!(who, "surgechai pid 2");
+        assert!(took < std::time::Duration::from_millis(500), "{took:?}");
+    }
+
+    #[test]
+    fn the_shim_budgets_are_sane() {
+        // Long enough for launchd to load a job again, short enough that a
+        // dead bridge is still reported in the same command.
+        assert!(SHIM_WAIT >= std::time::Duration::from_secs(3));
+        assert!(SHIM_WAIT <= std::time::Duration::from_secs(10));
+        assert!(SHIM_POLL <= SHIM_WAIT / 4);
     }
 
     #[test]

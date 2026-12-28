@@ -150,12 +150,12 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     DoH 200/500 against a local server, phase labels. Live sandbox smoke:
     honest answer → Works; /etc/hosts poisoning to 10.255.255.1 → PoisonedDns
     with the trusted 45.83.223.193 probed OK.
-34. IN PROGRESS (run 22; files: src/service.rs, HANDOFF/STATE.md) — install's
-    post-restart "bridge did not stay up" then immediate second restart: the
-    race is CONFIRMED in src/service.rs report_shim (fixed 700 ms sleep, ONE
-    shim_listening check). Replace with a bounded poll (~5 s, 100 ms steps)
-    before declaring failure; unit tests for a late listener and for the
-    budget running out.
+34. DONE (run 22; 278 tests green (+4), clippy/fmt clean) — report_shim no
+    longer sleeps 700 ms and checks ONCE: `service::poll_until(probe, 5 s,
+    100 ms)` polls until the port answers or the budget is spent; the ok line
+    adds "took N.N s to bind" when it waited ≥1 s; the failure line says
+    "NOT listening after 5 s". src/service.rs only. Tests: late listener on
+    the 3rd look, budget expiry, already-up returns at once, budget sanity.
 35. TODO — final write-up: RUNBOOK new section (connect-timeout failure
     mode + verdict table), TEST_PLAN step I (macOS deep probe), CHANGELOG
     run 20, SOURCES rows, FINAL/STATE updates; exact pull/build/install/
@@ -170,10 +170,12 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 34 (IN PROGRESS, files: src/service.rs): replace `report_shim`'s fixed
-700 ms sleep + single `shim_listening` check with a bounded poll (~5 s,
-100 ms steps) so a shim that is a second late is not reported as dead.
-Then 35 (docs + reply), 36 (device auto-evict demand).
+Slice 35 (final write-up): RUNBOOK new section for the connect-timeout
+failure mode + the deep-probe verdict table; TEST_PLAN step I (macOS deep
+probe) ; CHANGELOG run 20-22; SOURCES rows (already added run 22); FINAL.md
+rewrite; exact pull/build/install/setup/doctor --network commands in the
+chat reply with credential placeholders. NO binary deliverable (user builds
+on macOS). Then 36 (device auto-evict, needs a design decision).
 
 ## How to check (fresh sandbox)
 
