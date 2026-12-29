@@ -572,31 +572,34 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     but loses the UK residential IP); UA spoofing refused per task
     constraints. Deliverables: 4 SOURCES rows (2b62835) + RUNBOOK §13a–d
     (b08db65). Files: HANDOFF/SOURCES.md, RUNBOOK.md, HANDOFF/STATE.md.
-53. IN PROGRESS (run 36) — final write-up, last slice: RUNBOOK §12b DNS
-    rows refreshed for the slice-50 leak-guard rendering (found stale run
-    36: encrypted-dns-server/hijack-dns are now MANAGED defaults, not
-    "leave unset") + verify [4/4] mentions; TEST_PLAN run-36 header (377)
-    + step M (leak-guard + UDP-relay + fingerprint expectations on the
-    Mac) + unverified items; CHANGELOG runs 33–36; SOURCES audit row;
-    FINAL.md rewrite; STATE. Files: RUNBOOK.md, HANDOFF/TEST_PLAN.md,
-    CHANGELOG.md, HANDOFF/SOURCES.md, HANDOFF/FINAL.md, HANDOFF/STATE.md.
-    Deliverable: docs + exact macOS commands (no Linux binary hand-off).
+53. DONE (run 36; final write-up, last slice) — RUNBOOK §12b DNS rows
+    refreshed for the slice-50 leak-guard rendering + ipv6-vif/REJECT/
+    icmp/[Host]-pin rows + MITM→§13c + new §12d (diagnosis, rendering,
+    opt-out, dashboard toggle, residual honesty) + verify labels /4
+    everywhere (6e00f3c); TEST_PLAN run-36 header (377) + /4 labels in
+    E/L + step M (leak-guard rendering, [4/4] refusal→toggle-ON live
+    sequence, DNS-leak/WebRTC UK expectations, opt-outs, ips.al/tls
+    §13d expectations) + unverified items (43604dc); CHANGELOG runs
+    33–36 (4e5a49d); FINAL.md rewritten for runs 33–36 (8c2f23a);
+    SOURCES run-36 final audit row (bfbb24a); STATE (this commit).
+    Checks green on the final tree: build OK, 377/0, clippy -D warnings
+    clean, fmt clean; no code changed since the slice-51 fixes. NO
+    binary deliverable (user builds on macOS); exact commands in the
+    chat reply. PROJECT COMPLETE.
 
 ## NEXT ACTION
 
-Slice 53 (final write-up, last slice): RUNBOOK §12b DNS rows refreshed for
-the slice-50 leak-guard rendering + §11 verify [4/4] mention; TEST_PLAN
-run-36 header (377 tests) + step M (leak-guard DoH egress geo, WebRTC
-srflx, UDP-relay [4/4] live, dashboard toggle, fingerprint expectations
-per §13d) + unverified items; CHANGELOG runs 33–36 section; SOURCES run-36
-final audit row; FINAL.md rewritten for runs 33–36; STATE done + PROJECT
-COMPLETE. Deliverable: docs + exact macOS commands in the chat reply (no
-Linux binary hand-off — the user builds on macOS).
-Outstanding USER actions: macOS build + TEST_PLAN A–M, RUNBOOK §12b
-checklist, NodeMaven dashboard → Residential & Mobile → Proxy Setup →
-Authentication → Residential card → Protocol SOCKS5 → "Enable UDP
-support" (required for WebRTC UDP to ride the residential exit; the tool
-cannot toggle it), credential rotation + history purge (35ca652).
+PROJECT COMPLETE (run 36, slice 53). All slices 1–53 DONE; checks green
+on the final tree (build OK, 377/0, clippy -D warnings clean, fmt clean,
+stable 1.101.0). Nothing left for the agent unless the user reopens with
+new field results.
+Outstanding USER actions: macOS build + TEST_PLAN A–M (expect 377 on
+macOS too), RUNBOOK §12b checklist, NodeMaven dashboard → Residential &
+Mobile → Proxy Setup → Authentication → Residential card → Protocol
+SOCKS5 → "Enable UDP support" (required for WebRTC UDP to ride the
+residential exit; the tool cannot toggle it — verify [4/4] proves it),
+credential rotation + history purge (35ca652). Exact pull/build/install/
+run commands are in the run-36 chat reply.
 
 ## How to check (fresh sandbox)
 
