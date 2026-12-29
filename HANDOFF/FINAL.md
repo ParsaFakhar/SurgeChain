@@ -1,4 +1,4 @@
-# FINAL — SurgeChain 2.3.0, runs 24–25 (2026-12-29, completed in run 26)
+# FINAL — SurgeChain 2.3.0, runs 26–32 (2026-12-29, completed in run 32)
 
 Chain: app → Surge VIF → NodeMaven SOCKS5 residential (UK/BT) → Mullvad
 WireGuard → local udp2tcp shim → relay TCP 443/80/5001. Rust CLI, macOS
@@ -6,56 +6,82 @@ target; Linux is the CI/sandbox platform.
 
 ## Changelog
 
-Runs 24–25 (this final phase; detail in CHANGELOG.md "Run 24–25"):
+Runs 26–32 (this final phase; detail in CHANGELOG.md "Run 26–32"):
 
-- Slice 37 — run-24 session audit: the unchecked range was the user's
-  LAST_RUN rewrite only; baseline 288/0 green. The 2026-12-28 transcript
-  ("still the same old issue") was traced to TWO root causes (below):
-  an older `surgechain` earlier on PATH, and a hijacked DNS answer.
-- Slice 38 — `install` defeats PATH shadowing: `install::first_on_path[_in]`
-  finds the FIRST executable `surgechain` on PATH — the copy the shell
-  actually runs. When it shadows the chosen destination, its directory is
-  writable (regular file, not a symlink) and no explicit `--dir` was given,
-  install OVERWRITES that winning copy atomically and repoints the
-  LaunchAgent → plain `surgechain` runs the new build with zero manual
-  steps. Otherwise it warns loudly with the exact `rm` / PATH fix and
-  prints the full destination path. `doctor inspect()` prints a shadow
-  note at the TOP (fires even with no plist) naming the winning copy when
-  it differs from both this binary and the agent's; `verify
-  stale_warning()` names the PATH winner and, when the agent's copy is
-  NEWER, advises `<agent> install` instead of a downgrading `doctor --fix`.
-  RUNBOOK §11f. Tests 288 → 293 (+5).
-- Slice 39 — reserved-answer hijack verdict: `net::health::is_reserved`
-  covers the ranges a PUBLIC API name can never legitimately resolve to
-  (RFC1918, loopback, link-local, CGNAT 100.64/10, 0/8, broadcast,
-  TEST-NET; v6 ULA, link-local, loopback, unspecified, 2001:db8::/32).
-  `Resolved::summary` flags such an answer `!! RESERVED/PRIVATE — a
-  hijacked answer, not the real host`; `verdict()` returns `PoisonedDns`
-  for an ALL-reserved system answer with dead TCP **even without a trusted
-  DoH view** (mixed reserved+public stays `IpBlocked`; `Works` still wins
-  first). `deep_probe` prints the hijack explanation + next steps
-  (`grep -i mullvad /etc/hosts`, router/ISP resolver; NodeMaven socks5h
-  resolves remotely and bypasses the hijack) before any probe result.
-  RUNBOOK §10e. Toolchain note: `Ipv4Addr::is_shared` is still unstable on
-  stable 1.101.0 (E0658) — CGNAT is checked manually on the octets.
-  Tests 293 → 296 (+3). Sandbox-proven: hosts-poisoning to the field IP
-  10.10.34.36 → flagged DNS line + hijack lines + verdict POISONED DNS
-  (trusted 45.83.223.193 probed 206); honest answer → no flag, Works.
-- Audit (runs 24–25, LAST_RUN demand): the "device-in-use check is faulty"
-  claim is NOT reproducible in current code — the device list is a LIVE
-  `mv.devices()` GET; with 0 of 5 slots registered setup creates directly
-  (no reuse, no evict); `keep` (state.json device_id) only PROTECTS against
-  auto-evict and never assumes a device exists; `--reuse-device` is
-  validated against the live list and falls back to create with a warning.
-  The transcript behavior was the old PATH-shadowing binary's. TEST_PLAN K
-  re-checks it against the live API.
-- Slice 40 — this write-up: RUNBOOK §10e reserved-answer paragraph + §11f
-  PATH-shadow note; TEST_PLAN step K; CHANGELOG runs 24–25; SOURCES rows;
-  FINAL.md; STATE. (The run-25 session was cut off after SOURCES; run 26
-  audited the landed docs, re-ran the checks and finished the slice.)
-- Tests: 288 → 293 (38) → 296 (39). Run-26 checks on Linux (stable
-  1.101.0), re-run on the final tree with no code changes: release build
-  OK, **296 passed / 0 failed**, clippy `-D warnings` clean, rustfmt clean.
+- Slice 41 — run-27 session audit: the unchecked range was the user's
+  524-line field transcript (2026-12-28T22:28) only; baseline 296/0 green.
+  It CONFIRMED slices 38/39 work live (install overwrote the PATH-shadowing
+  copy; the reserved-answer verdict printed POISONED DNS) and that setup
+  SUCCEEDED via the NodeMaven retry (device slots 4/5 — contradicting the
+  old "no device" claim — relay no-osl-wg-101, handshake 172 ms, UK/BT exit
+  in Surge Enhanced mode). Five new demands → slices 42–46.
+- Slice 42 — relay/profile robustness (the "not connecting at all" bug),
+  three layers: (a) `commit_conf_then_state` rewrites the profile BEFORE
+  saving state.json (relay AND rotate) — a failed rewrite leaves state +
+  profile + shim on the OLD relay; (b) `write_profile` rebuilds from the
+  newest balanced `.bak-*` backup when the live managed block is corrupt
+  (the field's "unterminated … refusing to rewrite" dead-end), backing up
+  the corrupted file first; (c) ROOT CAUSE: legacy takeover emitted NESTED
+  managed opens (Rule block inside the WireGuard region — `next_header`
+  counted the region's internal header as a user boundary); Surge
+  re-saving such a file is the plausible source of the dropped marker.
+  `next_header` now ignores headers inside managed regions;
+  `strip_managed` refuses nested opens and requires strict open/close
+  alternation (the old parser silently ATE user lines on a mid-file drop).
+  Tests 296 → 306 (+10).
+- Slice 43 — saved account + API fallback for read commands: `devices`
+  prompted for the account although setup saved it, then died on a bare
+  direct dial. `account_or_ask` (flag/env → state.json → config.json →
+  prompt LAST), `nm_proxy_from_dir`, `api_client` (explicit --api-proxy
+  alone, else cheap probe per route, first 2xx wins, block page = next
+  route), `locations` cache fallback. Tests 306 → 318 (+12).
+- Slice 44 — Mullvad server rotation: a bare `surgechain relay` lands on
+  ANOTHER server in the SAME location (`pick_relay_avoiding`); explicit
+  hostname wins; single-relay location widens to the COUNTRY (warned);
+  single-relay country keeps the current server (warned); country/city
+  change stays `--mullvad-location`; relay() got the outer cache catch.
+  Tests 318 → 330 (+12).
+- Slice 45 — NodeMaven only through Mullvad (user demand 2026-12-28):
+  reqwest cannot chain proxies (seanmonstar/reqwest#2947, open) →
+  `net::ConnectForwarder` (local listener → `CONNECT host:port` via Surge
+  6152 → pipe; 2xx-only; non-2xx/dead upstream closes the client so
+  reqwest sees a transport failure, never a fake tunnel; stop-on-drop).
+  `nm_check_routed[_with_target]`: Surge up → the socks5h check rides the
+  forwarder (exits via Mullvad like the data plane); Ok/Auth FINAL (a
+  refused password is never retried directly); transport failure or no
+  listener → DIRECT dial labeled "bootstrap path". Wired into setup
+  preflight, verify [3/3] (relabel "through Mullvad when Surge is up"),
+  rotate post-check, config init. `trusted_doh_view` Surge-first;
+  `api_client`/`api_relays` order direct → Surge → NodeMaven (bootstrap
+  labeled); doctor --network adds "Surge 6152 (via Mullvad)" + "NodeMaven
+  via Mullvad" routes. RUNBOOK §10a/§10e/§10f/§11b. Tests 330 → 341 (+11:
+  2 forwarder unit, 3 SOCKS5-over-CONNECT integration, 6 nm_route incl. 2
+  binary verify tests — all offline, serialized on the real 6152 port).
+- Slice 46 — research + Surge settings checklist (docs): RUNBOOK §12a
+  explains the DNS-timeout / near-zero-throughput field report (the
+  poor-network notification = TCP handshake >2000 ms + a 2000 ms DNS probe
+  to 10.64.0.1, which rides the single shim TCP connection; TCP-over-TCP
+  head-of-line blocking + double-retransmission meltdown under Chrome's
+  parallel load — WireGuard officially refuses TCP mode; mitigations:
+  keep block-quic=adaptive, rotate to a cleaner relay, reduce parallel
+  load, opt-in --dns-fallback trade-off). §12b: app ON/OFF/values table
+  incl. the DNS section (encrypted-dns-follow-outbound-mode default-DIRECT
+  trap, hijack-dns, allow-dns-svcb, vif-lockdown beta, MITM off,
+  skip-proxy semantics, port 6152). §12c: 172.20.10.* = Apple hotspot
+  (confirmed); the hijacked A+AAAA pair encodes one private IPv4 twice
+  (probable DNS64-style translation); the chain is immune by design.
+  SOURCES: 8 rows from primary sources (kb FAQ, DNS overview/advanced/
+  encrypted, Enhanced Mode, wireguard.com, tailscale#15526, RFC mechanism
+  analysis, overview re-fetch).
+- Slice 47 — this write-up: RUNBOOK routing updates + §10f; TEST_PLAN
+  run-32 header (341) + step L; CHANGELOG runs 26–32; SOURCES final row;
+  FINAL.md; STATE.
+- Tests: 296 → 306 (42) → 318 (43) → 330 (44) → 341 (45). Run-32 checks
+  on Linux (stable 1.101.0, fresh rustup; cc + pgrep present; 8 GB / 4
+  cores): release build OK, **341 passed / 0 failed**, clippy
+  `-D warnings` exit 0, rustfmt clean — re-run on the final tree (no code
+  changes since slice 45). The cut-off run-31 session's LAST_RUN claim
+  (341/0, CLIPPY=0, FMT=0) was CONFIRMED by re-running, not trusted.
 - Per LAST_RUN.md: NO binary deliverable — the user builds on macOS; the
   exact pull/build/install/run commands are in the final chat reply.
 
@@ -65,141 +91,159 @@ layers (2.1.1); bridge wait/stop fixes (2.1.4); deployment self-check +
 `doctor --fix` (2.2.0); `install` (PATH + agent repoint) + verify/setup
 self-heal (2.3.0); setup-FAILURE-path and relay self-heal (run 15);
 hostile-network API robustness + honest GUI detection + opt-in
-`--dns-fallback` (runs 16–18, slices 26–28); connect_timeout + GET
-send-phase retry + `probe_api`, `doctor --network` deep probe with
-verdicts, shim late-bind poll, device-slot auto-evict (runs 20–23,
-slices 30–36).
+`--dns-fallback` (runs 16–18); connect_timeout + GET send-phase retry +
+`probe_api`, deep probe with verdicts, shim late-bind poll, device-slot
+auto-evict (runs 20–23); install defeats PATH shadowing + reserved-answer
+hijack verdict (runs 24–25).
 
 ## Root causes of the field issues
 
-2026-12-28 transcript, "still the same old issue" (runs 24–25):
+2026-12-28T22:28 transcript (runs 27–32):
 
-1. **PATH shadowing.** The user's checkout WAS current (the build printed
-   slice-34 lines), but plain `surgechain` ran an OLDER copy earlier on
-   PATH (`~/bin` before the install destination). None of the run-20–23
-   fixes (connect_timeout, send retry, deep probe, auto-evict) ever
-   executed in their doctor/setup/verify — every "fixed" command still
-   showed 75 s timeouts and old wording. Fixed by slice 38 (install
-   overwrites the winning copy automatically). CONFIRMED from transcript
-   + code; live proof TEST_PLAN K.
-2. **Hijacked DNS answer.** The system resolver answered
-   `api.mullvad.net` with **10.10.34.36** — an RFC1918 private address. A
-   public API name can never legitimately live there: this is an
-   `/etc/hosts` entry or a poisoned resolver, NOT an IP block. The real
-   answer is 45.83.223.193 (one A, TTL 60, no AAAA — three views agree,
-   run-20 research). Connecting to the private IP blackholes (~75 s →
-   os error 60 on macOS). Slice 39 makes doctor say so decisively, even
-   when the trusted DoH view is unavailable. CONFIRMED reserved-range
-   logic + sandbox rehearsal; WHICH hijack source (hosts vs router/ISP)
-   hits the Mac is UNVERIFIED until TEST_PLAN K.
-3. **"No device/slot out of 5 is registered … the check is faulty"**
-   (LAST_RUN): audited, NOT reproducible in current code (see Changelog).
-   The old binary's behavior; the live re-check is TEST_PLAN K step 3.
-4. **NodeMaven-route timeouts / bridge.log refusals** to
-   141.98.253.165:443/80/5001 in the transcript: produced by the OLD
-   binary. Whether the CURRENT code's 753 KB relay fetch through NodeMaven
-   (socks5h, remote resolution — bypasses the hijacked resolver) succeeds
-   on that network, and whether the relay's TCP ports answer, are the
-   open live measurements (TEST_PLAN K step 4; RUNBOOK §10b if blocked).
-5. **"Credentials are fake, auto-replaced with mock data during push"**
-   (LAST_RUN): user statement, UNVERIFIED here. The NodeMaven password
-   string still looks real; rotation + history purge remain user actions
-   (below). Agent files/replies use placeholders only.
+1. **"error: unterminated surgechain managed block … refusing to
+   rewrite", then "not connecting at all"** (relay to
+   Netherlands/Amsterdam). Confirmed root-cause chain: legacy takeover
+   emitted NESTED managed opens → Surge re-saved/mangled the file → a
+   closing marker dropped → the old parser dead-ended (or silently ate
+   user lines) → relay had ALREADY saved state.json, so the shim
+   restarted onto a relay the profile never got → broken chain. Fixed at
+   all three layers (slice 42). The field profile itself is STILL corrupt
+   on the user's Mac: the next `relay`/`doctor --fix` recovers it from the
+   newest clean `.bak-*` automatically (TEST_PLAN L.6 rehearses this).
+   CONFIRMED by tests; the Surge-re-save step is PROBABLE (not observed).
+2. **`devices` prompts for the account and dies (Connection refused).**
+   It never loaded the saved account and had no fallback. Slice 43:
+   account_or_ask + per-route probe (direct → Surge → NodeMaven).
+   CONFIRMED in code + offline binary tests; live route-switching is
+   TEST_PLAN L.4.
+3. **Server rotation wanted** ("rotating on Norway/Oslo on another
+   server, or … an argument to even change the country"). Slice 44:
+   bare relay avoids the current hostname; --mullvad-location changes
+   country/city. CONFIRMED (12 tests).
+4. **"we should never directly connect to nodemaven, only through
+   Mullvad".** The data plane always chained correctly (Surge
+   underlying-proxy=Mullvad); the tool's OWN probes (setup preflight,
+   verify [3/3], rotate post-check, config init, doctor/DoH) dialed
+   NodeMaven DIRECTLY. Slice 45 routes them through Surge's 6152 listener
+   via the hand-built CONNECT forwarder. The bootstrap paradox (first
+   setup has no tunnel) has no solution but a labeled direct dial —
+   documented, not hidden (RUNBOOK §10f). CONFIRMED offline; live proof
+   TEST_PLAN L.1–L.5.
+5. **DNS timeout 10.64.0.1:53 / near-zero throughput under Chrome load.**
+   NOT a code bug: 10.64.0.1 is Mullvad's in-tunnel resolver, reachable
+   only through the single shim TCP connection; under load TCP-over-TCP
+   head-of-line blocking stalls handshakes AND the DNS probe past Surge's
+   2000 ms thresholds → the poor-network notification. WireGuard
+   officially refuses TCP mode; the shim is the price of UDP-blocked
+   networks. Mitigations + the full app settings checklist: RUNBOOK §12.
+   The network is an iPhone hotspot (172.20.10.*, CONFIRMED range); the
+   hijacked answers (A 10.10.34.35 + AAAA spelling the same octets) are
+   PROBABLE DNS64-style translation/hijack — the chain bypasses local DNS
+   entirely (socks5h + tunnel DNS + relay-by-IP).
+6. **Security statement** ("credentials are fake, auto-replaced with mock
+   data during push"): user statement, UNVERIFIED here; the NodeMaven
+   password string still looks real. Rotation + history purge remain
+   user actions (below). Agent files/replies use placeholders only.
 
-Earlier transcripts (runs 13–23, re-audited): service self-heal on failure
-paths, PATH/`install`, stale deployed binary (`cp` over a running signed
-binary → SIGKILL; use `install`), 753 KB relay-list body timeout (90 s +
-retry + cache), `pgrep -f` matching the root daemon (now `pgrep -x`),
-CONNECT-phase timeouts (10 s budget), SEND-phase GET retry, deep-probe
-verdicts, shim late-bind race, full-device-account auto-evict. All
-CONFIRMED in code + Linux tests; macOS proof in TEST_PLAN A–J.
+Earlier transcripts (runs 13–25, re-audited): PATH shadowing (slice 38,
+CONFIRMED live by this transcript), hijacked reserved answer (slice 39,
+CONFIRMED live), service self-heal, stale deployed binary (`cp` over a
+running signed binary → SIGKILL; use `install`), 753 KB relay-list body
+timeout (90 s + retry + cache), `pgrep -f` matching the root daemon (now
+`pgrep -x`), CONNECT-phase timeouts, SEND-phase GET retry, deep-probe
+verdicts, shim late-bind race, full-device-account auto-evict.
 
 ## Assumptions (labelled per PROTOCOL)
 
-- CONFIRMED: all code wiring above; 296 tests / clippy / fmt on Linux
-  1.101.0 (run 26, final tree, no code changes since slice 39); the
-  reserved-range table and the no-trusted-view PoisonedDns guard (unit
-  tests + live hosts-poisoning rehearsal); `first_on_path` picks the
-  earliest executable copy (unit + integration tests); the device-check
-  audit (live GET, keep-only-protects, reuse validated — read in code);
-  relay-list size/ports/features and the Range/206 probe (live, run 20);
-  one-A/no-AAAA/TTL-60 for api.mullvad.net (three views, run 20).
-- PROBABLE: every launchctl interaction on real macOS; the install
-  PATH-shadow override on the user's real PATH layout (tests use fake
-  layouts); the reserved-answer verdict against the user's REAL hijacked
-  resolver (the sandbox rehearsal used /etc/hosts, not a poisoning ISP);
-  `pgrep -x` against the real Mullvad app; Surge's concurrent-DNS
-  semantics live.
-- UNVERIFIED: the current code's NodeMaven relay fetch + verify handshake
-  on the user's network (the transcript's timeouts were the old binary's);
-  the empty-account registration against the live API; which hijack source
-  (hosts vs router/ISP resolver) is active there; the live auto-evict
-  DELETE/POST sequence (J); real hostile-network throughput; Surge
-  activation on the user's Mac; the "credentials are auto-mocked on push"
-  claim.
+- CONFIRMED: all code wiring above (read in the diffs + tests); 341 tests
+  / clippy / fmt on Linux 1.101.0 (run 32, final tree); the forwarder's
+  2xx-only/stop-on-drop/no-fake-tunnel behavior (unit + integration
+  tests); Ok/Auth-final and the bootstrap/transport labels (offline
+  binary tests on a fake Surge at the real 6152); the nested-open root
+  cause and strict-alternation parser (tests); reqwest one-proxy limit
+  (#2947 open, re-checked); Surge DNS/fake-IP/encrypted-DNS/VIF semantics
+  and the 2000 ms notification mechanism (official manual + kb);
+  172.20.10.* = Apple hotspot (tailscale#15526); slices 38/39 working
+  live (the field transcript itself).
+- PROBABLE: the Surge-re-save step that dropped the field profile's
+  closing marker; the DNS64/NAT64 attribution of the hijacked answers
+  (the octet-per-group embedding is non-standard RFC 6052); every
+  launchctl interaction on real macOS; the routed check through the REAL
+  Surge listener + Mullvad leg (the sandbox used fakes); the §12
+  checklist values on the user's Surge version.
+- UNVERIFIED: live Auth-final / transport-fallback / bootstrap labels on
+  the Mac (TEST_PLAN L); the corrupt-profile rebuild from a REAL
+  Surge-mangled file; real hostile-network filtering and throughput; the
+  "credentials are auto-mocked on push" claim; which hijack source
+  (hosts vs router/ISP vs carrier DNS64) is active there.
 
 ## Problems found, still open
 
 - SECURITY (user action required): credentials remain in git HISTORY of
-  this PUBLIC repo. The 2026-12-25 transcript's creds were mock per the
-  user; the 2026-12-26 one (commit 35ca652) has no such statement and the
-  values look REAL — treat the Mullvad account number and NodeMaven
-  password in it as EXPOSED: rotate both, then purge history with
-  `git filter-repo`/BFG (the protocol forbids the agent rewriting history).
-  The 2026-12-28 LAST_RUN repeats "credentials are fake" — unverified; the
-  safe action is still rotate + purge. Agent files/replies use
-  placeholders only.
-- The hijack itself is NOT fixed by the code: slice 39 only names it. The
-  user must remove the `/etc/hosts` entry or accept that the local
-  resolver poisons the name and rely on the NodeMaven route (socks5h
-  resolves remotely). `--dns-fallback` stays opt-in (ISP sees queries; a
-  poisoned NXDOMAIN could win).
+  this PUBLIC repo. The 2026-12-26 transcript (commit 35ca652) has no
+  mock statement and the values look REAL — treat the Mullvad account
+  number and NodeMaven password in it as EXPOSED: rotate both, then
+  purge history with `git filter-repo`/BFG (the protocol forbids the
+  agent rewriting history). Later "credentials are fake" statements are
+  unverified; the safe action is still rotate + purge. Agent
+  files/replies use placeholders only.
+- The hijack itself is NOT fixed by the code: slices 39/45/46 name it and
+  route around it. The user must remove any `/etc/hosts` entry or accept
+  the poisoned local resolver; the chain bypasses it by design.
+  `--dns-fallback` stays opt-in (ISP sees queries; a poisoned NXDOMAIN
+  could win).
+- The bootstrap exception is permanent: the FIRST setup (no tunnel yet)
+  must dial NodeMaven directly to check credentials — the paradox has no
+  other solution. It is labeled in every log line and RUNBOOK §10f, and
+  disappears once Surge is up.
+- Surge's listener port is hardcoded 127.0.0.1:6152: a custom Surge HTTP
+  port silently disables every Surge route (checklist §12b says keep the
+  default).
 - Auto-evict trade-off (slice 36): "newest not used here" can be a device
-  another of the user's machines registered most recently. The warning
-  names the victim; `--no-auto-evict` or `--evict <id> --yes` give control
-  back. This is the user's demanded behavior, not a silent default.
+  another of the user's machines registered most recently; the warning
+  names the victim; `--no-auto-evict` / `--evict <id> --yes` give control
+  back.
 - Design limit: one TCP connection multiplexes every WireGuard datagram —
-  TCP head-of-line blocking makes latency spikes under load inherent;
-  protocol-level shaping cannot be beaten by flags (RUNBOOK §10b).
-- LWO/QUIC/Shadowsocks are the Mullvad APP's obfuscation; the shim is plain
-  UDP-over-TCP to 443/80/5001 (RUNBOOK §10d).
-- `setup` cannot self-heal a filtered API (registration needs it); the
-  slice-26 cache covers only the big-download failure and never hides a
-  registration error. The Mullvad app must be QUIT before Surge activates
-  the profile.
-- Process lesson (fourth cut-off): the run-25 session died mid-slice-40
-  (after SOURCES, before FINAL). Because every landed step was committed
-  and pushed, run 26 lost nothing — the audit range was exactly the five
-  wip doc commits plus the user's LAST_RUN paste update. Chat-claimed
-  edits are still not work until pushed (run 22's loss remains the
-  counter-example).
+  TCP head-of-line blocking + meltdown under load are inherent (RUNBOOK
+  §10b/§12a); protocol-level shaping cannot be beaten by flags.
+  LWO/QUIC/Shadowsocks are the Mullvad APP's obfuscation, not the shim's.
+- The field profile on the Mac is still corrupt until the next
+  relay/doctor --fix recovers it (slice 42 recovery; TEST_PLAN L.6).
+- Process lesson (fifth cut-off, first with surviving code): run 31
+  pushed all slice-45 code + tests but died before checks/done/SOURCES;
+  run 32 re-ran everything and landed the done commit. Runs 22/30 lost
+  chat-only edits entirely. Git is the evidence; every slice step is
+  pushed before the next one.
 
 ## Sources
 
 HANDOFF/SOURCES.md: NodeMaven SDK + auth docs, tcp(7)/tcp_wmem, rustup,
 launchctl/launchd.plist, Mullvad postinstall + issue #4215 + restrictive-
-locations help, Surge DNS manual, live relay-list + DNS/DoH/Range
-measurements, macOS SYN-timeout article + canboat errno, vendored
-reqwest/hyper-util reading, reqwest error-text measurement, dscacheutil(1),
-field transcripts, run-19/23/25/26 audits, LAST_RUN 47a77d3 (auto-evict
-design) + a1023e7/fcaf70a (run-25 claims + cut-off paste), `is_shared`
-E0658 on stable 1.101.0, the live hijack rehearsal (10.10.34.36 →
-POISONED DNS; honest → Works).
+locations help, Surge DNS manual (overview/dns-server/advanced/encrypted),
+Surge kb FAQ (DNS-hijack failure, 2000 ms notification, QUIC meltdown,
+VIF conflicts, skip-proxy, Managed profiles), Surge Enhanced Mode +
+vif-lockdown, wireguard.com known-limitations (TCP mode), tailscale
+#15526 (hotspot range), RFC 6052/6147 mechanism + the octet-embedding
+analysis, live relay-list + DNS/DoH/Range measurements, macOS SYN-timeout
+article + canboat errno, reqwest#2947 (one proxy per client, open),
+dscacheutil(1), field transcripts, run-19/23/25/26/32 audits, LAST_RUN
+design pastes, `is_shared` E0658 on stable 1.101.0, the live hijack
+rehearsal.
 
 ## Everything still untested
 
-HANDOFF/TEST_PLAN.md A–K: A setup-failure self-heal on real launchd, B
+HANDOFF/TEST_PLAN.md A–L: A setup-failure self-heal on real launchd, B
 relay install/restart with a live API, C install/PATH on the Mac, D the
-full suite on macOS (expect 296), E live chain smoke, F macOS DNS
+full suite on macOS (expect 341), E live chain smoke, F macOS DNS
 diagnostics, G --dns-fallback live in Surge, H real GUI-vs-daemon + cache
-fallback, I the deep probe on the user's network (verdict + 10 s budget +
-late-bind line + optional hosts-poisoning rehearsal), J the live auto-evict
-DELETE/POST sequence and its variants, K the run-24/25 fixes on the Mac
-(install PATH-shadow override + `command -v` check, reserved-answer
-verdict on the REAL hijacked resolver + /etc/hosts check, empty-account
-registration, live NodeMaven relay fetch + verify handshake + bridge.log).
-Real hostile-network filtering and throughput are measurable only on the
-user's network.
+fallback, I the deep probe on the user's network, J the live auto-evict
+DELETE/POST sequence, K the run-24/25 fixes (PATH-shadow override,
+reserved-answer verdict on the REAL resolver, empty-account registration,
+live relay fetch + handshake), L the run-31/32 fixes (routed NodeMaven
+check through real Surge + Mullvad, Auth-final, bootstrap/transport
+labels, Surge-first doctor/devices routes, corrupt-profile recovery
+rehearsal). Real hostile-network filtering and throughput are measurable
+only on the user's network.
 
 ## Deliverable
 
