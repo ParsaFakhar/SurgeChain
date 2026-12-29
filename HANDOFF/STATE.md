@@ -1,8 +1,43 @@
-# STATE — Run 35
+# STATE — Run 36
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
+
+## Session-start audit (run 36)
+
+- Last `done:` = 8a0442f (slice 50). Unchecked range 8a0442f..HEAD =
+  e895293 (slice-51 declaration, STATE-only) + 0a3cd71 (probe core + unit
+  tests) + c03405b (integration tests). The run-35 session was cut off
+  before the checks (seventh cut-off; code survived, verification lost —
+  same pattern as 32/34). LAST_RUN.md still 0 bytes (user-owned, untouched).
+- Baseline on the unchecked tree BEFORE any change: build OK, **373 tests /
+  0 failed** (+19), clippy -D warnings clean, fmt FAILED (7 diffs, all in
+  the new slice-51 files) → whitespace-only rustfmt fix 1d76cdf.
+- Code review + live DNS measurement found TWO real bugs in the wip code
+  (both fixed; +4 tests → **377/0**):
+  (1) TXT whoami parser: the WIRE format is SEPARATE character-strings
+      "ip" + "<addr>" (rdata hexdump from 8.8.8.8 / 1.1.1.1 /
+      208.67.222.222); run-35's "confirmed" single-string format was
+      Google's DoH JSON CONCATENATION. The old parser would have silently
+      fallen through to the OpenDNS A fallback on every TXT answer.
+      Fix be898e7 (+2 unit tests; concatenated form still accepted).
+  (2) BND.ADDR 0.0.0.0 ("same host as the TCP connection") through the
+      ConnectForwarder resolved to the forwarder's 127.0.0.1, not the
+      gateway — datagrams would go nowhere and surface as a misleading
+      NoAnswer. check() now takes gateway_ips and re-pins the relay;
+      no pin + loopback peer = actionable Other naming the [Host] pin.
+      Fix c32d353 + integration tests a6d3207 (UnspecifiedBnd mode ×2).
+- Final checks green: build OK, 377/0, clippy -D warnings exit 0, fmt
+  exit 0 (stable 1.101.0; cc + pgrep present; 8 GB / 4 cores). Slice 51
+  done commit lands here. SOURCES run-36 rows landed in 29b46a4.
+- Slice-52 research done this run (read-only; rows land with slice 52):
+  ips.al/tls's "Linux/Android" is the TCP OS guess (JA4T from the SYN),
+  NOT the TLS fingerprint; FoxIO + the site itself confirm a proxy's TCP
+  fingerprint replaces the client's; TLS is end-to-end through the chain.
+  Findings summarized in Notes (run 36).
+- NEXT ACTION from c03405b's "next:": full checks → done; continue with
+  slice 52 (TLS-fingerprint research write-up).
 
 ## Session-start audit (run 35)
 
@@ -500,34 +535,49 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     src/state.rs, src/config.rs, src/cli.rs, src/commands/mod.rs,
     tests/surge.rs, tests/state.rs, tests/setup_dry_run.rs. Live DoH-egress
     geo + WebRTC srflx are macOS-only (TEST_PLAN, slice 53).
-51. IN PROGRESS (run 35) — verify [4/4] UDP-relay check: raw SOCKS5 UDP
-    ASSOCIATE probe + DNS whoami (TXT whoami.ds.akahelp.net @8.8.8.8,
-    fallback A myip.opendns.com @208.67.222.222) to reveal the UDP exit IP;
+51. DONE (run 36; code landed in run-35 wip 0a3cd71/c03405b, audited +
+    rustfmt-fixed 1d76cdf + TWO bug fixes here: 377 tests (+23 vs slice
+    50), clippy/fmt clean) — verify [4/4] UDP-relay check: src/net/udp.rs
+    SOCKS5 UDP ASSOCIATE (RFC1929 auth, rep-code mapping, BND parse) + DNS
+    whoami (TXT whoami.ds.akahelp.net @8.8.8.8, fallback A myip.opendns.com
+    @208.67.222.222) reveals the UDP exit IP = the WebRTC srflx candidate;
     TCP control rides the ConnectForwarder when Surge is up (bootstrap
-    direct otherwise, pinned host_ips preferred for the direct dial);
-    compare with the TCP exit (geo via ipinfo.io/<ip>/json when different);
-    dashboard-toggle guidance on refusal; --no-udp-check opt-out; verify
-    labels renumbered to /4 ([2/4] = the tunnel-DNS data-plane line).
-    Design rationale in Notes (run 35). Files: src/net/udp.rs (new),
-    src/net/mod.rs, src/cli.rs, src/commands/mod.rs, tests/udp.rs (new),
-    tests/nm_route.rs.
-52. TODO (run 33) — TLS-fingerprint research (ips.al/tls "linux/android"
-    on macOS): what the site fingerprints (JA3/JA4/HTTP2), whether a
-    SOCKS5/WireGuard/TCP-shim chain can alter a ClientHello (expected:
-    no — TLS is end-to-end), Surge MITM re-origination as the probable
-    culprit, and whether a macOS-looking fingerprint is achievable
-    without touching the browser. SOURCES rows + RUNBOOK guidance;
-    code only if a feasible lever exists. Files: HANDOFF/SOURCES.md,
-    RUNBOOK.md (+ code if feasible).
+    direct otherwise, pinned host_ips preferred); UDP-vs-TCP exit compare
+    + ipinfo geo on mismatch (a non-UK UDP exit fails verify); dashboard-
+    toggle guidance on refusal; --no-udp-check opt-out; labels /4 ([2/4] =
+    the tunnel-DNS data-plane line). Run-36 fixes: (a) TXT parser reads the
+    WIRE format — separate "ip" + "<addr>" character-strings (run-35's
+    DoH-JSON "ip<addr>" view was concatenated; live hexdump confirmed,
+    SOURCES run-36 row); (b) a 0.0.0.0 BND.ADDR through the forwarder is
+    re-pinned to nm.host_ips (the TCP peer is 127.0.0.1, not the gateway);
+    no pin + loopback peer = actionable Other naming the [Host] pin.
+    Files: src/net/udp.rs (new), src/net/mod.rs, src/cli.rs,
+    src/commands/mod.rs, src/deploy.rs (comment), tests/udp.rs (new, 13),
+    tests/nm_route.rs. Live UDP-relay behavior (dashboard toggle, source
+    validation, Enhanced-Mode datagram path) is macOS-only (TEST_PLAN,
+    slice 53).
+52. TODO (run 33; RESEARCH DONE run 36 — findings in Notes, rows pending)
+    — TLS-fingerprint research write-up (ips.al/tls "linux/android" on
+    macOS): the site's OS guess is TCP JA4T, not TLS; a residential SOCKS5
+    exit's TCP fingerprint replaces the client's (confirmed); the TLS
+    ClientHello passes end-to-end unchanged (keep MITM off); no macOS-TCP
+    lever exists with a residential exit. Deliver: SOURCES rows + RUNBOOK
+    §13 guidance; NO code change (no feasible lever). Files:
+    HANDOFF/SOURCES.md, RUNBOOK.md.
 53. TODO (run 33) — final write-up, last slice: RUNBOOK + TEST_PLAN
     run-33 steps, CHANGELOG, SOURCES audit row, FINAL.md rewrite, STATE.
     Deliverable: docs + exact macOS commands (no Linux binary hand-off).
 
 ## NEXT ACTION
 
-Slice 51: verify [4/4] UDP-relay check — SOCKS5 UDP ASSOCIATE probe +
-DNS whoami to reveal the UDP exit IP, compared with the TCP exit;
-guidance when ASSOCIATE is refused (NodeMaven dashboard UDP toggle).
+Slice 52: TLS-fingerprint research write-up — SOURCES rows (ips.al/tls's
+own mechanism description, FoxIO JA4T, ip2geo passive OS fingerprinting,
+Surge MITM manual) + RUNBOOK §13 guidance: what the site actually measures
+(TCP JA4T vs TLS JA3/JA4 vs HTTP/2 vs RTT gap), why "Linux/Android" is the
+residential exit's TCP stack and NOT a TLS verdict, why the TLS fingerprint
+already passes and must be kept (MITM off), and why no macOS-TCP lever
+exists with a residential SOCKS5 exit. Research DONE this run (Notes);
+no code change expected. Then slice 53 (final write-up).
 Outstanding USER actions: macOS build + TEST_PLAN A–L, RUNBOOK §12b
 checklist, NodeMaven dashboard → Residential & Mobile → Proxy Setup →
 Authentication → Residential card → Protocol SOCKS5 → "Enable UDP
@@ -542,6 +592,10 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
+Run 36: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
+4 cores. Unchecked tree baseline: build OK, 373/0, clippy clean, fmt
+FAILED (7 diffs) → rustfmt fix 1d76cdf + two bug fixes (be898e7/c32d353/
+a6d3207) → all checks re-run green (377/0). Slice 51 done commit landed.
 Run 35: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
 4 cores. Unchecked tree: build OK, 354/0, clippy clean, fmt FAILED (3
 diffs) → rustfmt fix 8cf1348 → all checks re-run green (354/0). Slice 50
@@ -586,6 +640,53 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
 ## Notes
 
+- Run 36, slice-52 RESEARCH FINDINGS (rows land with slice 52; labels per
+  protocol):
+  * "linux/android" on ips.al/tls — CONFIRMED mechanism: the site's OS
+    guess is **JA4T (TCP SYN**: window size, option order, MSS, window
+    scale**)**, NOT the TLS fingerprint. The site's own docs: "The
+    operating system sets them, so behind a proxy you see the proxy
+    server's OS"; its FAQ names a TCP-OS/UA mismatch as a proxy signal.
+    The TLS client guess shows "Chromium" (correct). The user reading the
+    TCP line as a TLS verdict is PROBABLE (the page labels it "TCP OS
+    guess").
+  * The chain CANNOT alter the ClientHello — CONFIRMED: SOCKS5, WireGuard
+    and the udp2tcp shim carry bytes; TLS is end-to-end. Chrome's BoringSSL
+    hello is near-identical across OSes anyway (browser homogenization), so
+    TLS carries no reliable OS signal for Chrome. Only Surge MITM
+    re-originates TLS (with Surge's own stack), and ONLY for hostnames in
+    the user's [MITM] list — the tool preserves but never renders MITM.
+    Guidance: keep MITM OFF (at least for fingerprint-test hostnames) so
+    the genuine Chrome fingerprint survives.
+  * The final TCP SYN to a site is opened by the NodeMaven residential
+    exit peer (residential pools are full of Android phones/Linux boxes)
+    — CONFIRMED proxy mechanism (FoxIO: "When a device is connected
+    through a Proxy, the TCP fingerprint of the proxy is seen on the
+    server side, not the client"), PROBABLE device attribution.
+  * A macOS-looking TCP fingerprint is NOT achievable with a residential
+    SOCKS5 exit: the exit opens its own TCP connection; NodeMaven has no
+    OS targeting (SDK params fixed, SOURCES run-24 row). A pure IP-layer
+    VPN (Mullvad alone) preserves the Mac's own SYN (only MSS shrinks) but
+    loses the UK residential IP — defeats the purpose. The site's RTT-gap
+    check (TCP RTT ends at the proxy exit, TLS RTT end-to-end) flags ANY
+    multi-hop chain regardless of OS match. Honest answer: accept the
+    mismatch; it is inherent to residential proxies, not a tool bug, and
+    "fixing" it would require a macOS exit on a UK residential line
+    (self-hosted) — out of scope.
+- Run 36, whoami WIRE format (SOURCES row landed 29b46a4): TXT pairs are
+  SEPARATE character-strings on the wire ("ip" then "<addr>"); Google's
+  DoH JSON concatenates them, which is why run 35's JSON-only check
+  mis-confirmed the format. The OpenDNS A fallback would have masked the
+  parser bug in the field (probe still passes, but via the fallback).
+  Lesson: confirm wire formats on the WIRE, not through a transforming API.
+- Run 36, BND-unspecified routing bug: RFC 1928 allows BND.ADDR 0.0.0.0 =
+  "same host as the TCP connection". Through the ConnectForwarder the TCP
+  peer is 127.0.0.1 — substituting it sent the probe's datagrams to the
+  forwarder's TCP port over UDP (nowhere). check() now re-pins to
+  nm.host_ips; without a pin the probe reports an actionable Other
+  ("re-run setup so the [Host] pin exists") instead of a misleading
+  NoAnswer. NodeMaven's actual BND behavior stays UNVERIFIED until the
+  live TEST_PLAN step.
 - Run 35, slice-51 DESIGN refinement (why NOT Surge's SOCKS5 inbound):
   Surge rule-matches the FIRST datagram's destination for inbound UDP
   ASSOCIATE (SOURCES run-33 udp.html row); the probe process is surgechain,
@@ -602,11 +703,14 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
   UNVERIFIED until the live TEST_PLAN step.
 - Run 35, whoami CONFIRMED live (DoH JSON, both 8.8.8.8 and dns.google):
   TXT whoami.ds.akahelp.net returns single character-strings "ip<addr>" /
-  "ns<resolver>" / "ecs<subnet>" — NO space after "ip". The "ip" record is
-  the source IP of the DNS query = NodeMaven's residential UDP peer = the
-  WebRTC srflx candidate. Fallback: A myip.opendns.com @208.67.222.222
-  (OpenDNS echoes the client IP as the A record; well-known mechanism,
-  live behavior through the chain UNVERIFIED until TEST_PLAN).
+  "ns<resolver>" / "ecs<subnet>" — NO space after "ip". CORRECTED run 36:
+  that is the DoH JSON CONCATENATED view; on the WIRE the pairs are
+  separate character-strings ("ip" then "<addr>") — see the run-36 note
+  and SOURCES row. The "ip" record is the source IP of the DNS query =
+  NodeMaven's residential UDP peer = the WebRTC srflx candidate. Fallback:
+  A myip.opendns.com @208.67.222.222 (OpenDNS echoes the client IP as the
+  A record; mechanism CONFIRMED live run 36; behavior through the chain
+  UNVERIFIED until TEST_PLAN).
 - Run 33, slice-49 DIAGNOSIS (rows in SOURCES.md; labels per protocol):
   * DNS-leak test shows NORWAY — CONFIRMED mechanism: [General]
     dns-server = 10.64.0.1 is Mullvad's in-tunnel resolver; its queries
