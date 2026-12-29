@@ -1966,13 +1966,40 @@ fn nm_check_routed(
     port: u16,
     timeout: Duration,
 ) -> nodemaven::CheckResult {
+    nm_check_routed_with_target(
+        username,
+        password,
+        host,
+        port,
+        timeout,
+        "https://ipinfo.io/json",
+    )
+}
+
+/// Same against an arbitrary URL (the integration tests point this at a fake
+/// SOCKS5 server behind a fake Surge CONNECT listener, plain-HTTP target).
+pub fn nm_check_routed_with_target(
+    username: &str,
+    password: &str,
+    host: &str,
+    port: u16,
+    timeout: Duration,
+    url: &str,
+) -> nodemaven::CheckResult {
     if let Some(upstream) = surge_listener() {
         match crate::net::ConnectForwarder::spawn(upstream, &format!("{host}:{port}")) {
             Ok(fwd) => {
                 log::info(format!(
                     "  route: NodeMaven through Surge ({upstream}) → Mullvad"
                 ));
-                let res = nodemaven::check(username, password, "127.0.0.1", fwd.port(), timeout);
+                let res = nodemaven::check_with_target(
+                    username,
+                    password,
+                    "127.0.0.1",
+                    fwd.port(),
+                    timeout,
+                    url,
+                );
                 match res.kind {
                     nodemaven::CheckKind::Ok | nodemaven::CheckKind::Auth => return res,
                     _ => log::warn(format!(
@@ -1987,7 +2014,7 @@ fn nm_check_routed(
         }
     }
     log::info("  route: direct to NodeMaven (bootstrap path — no usable Surge listener)");
-    nodemaven::check(username, password, host, port, timeout)
+    nodemaven::check_with_target(username, password, host, port, timeout, url)
 }
 
 /// The GUI only. Mullvad's root LaunchDaemon survives quitting the app and
