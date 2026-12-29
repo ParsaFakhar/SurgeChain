@@ -1,11 +1,12 @@
 # TEST_PLAN — what the Linux sandbox cannot run
 
-Run 32 Linux results (all green, crate 2.3.0, rustc 1.101.0):
-`cargo build --release` OK; `cargo test --release` **341 passed / 0 failed**;
+Run 36 Linux results (all green, crate 2.3.0, rustc 1.101.0):
+`cargo build --release` OK; `cargo test --release` **377 passed / 0 failed**;
 `cargo clippy --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 The shim overflow test passes on a kernel with `tcp_wmem` max 4 MB (24 MB flood).
 (Run 19: 247; run 21: 255; run 22: 274 → 278; run 23: 288; run 24: 293;
-run 25: 296; run 28: 306; run 30: 318 → 330; run 32: 341.)
+run 25: 296; run 28: 306; run 30: 318 → 330; run 32: 341; run 35: 354;
+run 36: 373 → 377.)
 
 Everything below needs macOS (launchd, lsof, Surge) or live credentials.
 Run them in order on the Mac; each step says what to expect. The historical
@@ -86,7 +87,7 @@ assertion checks the self-heal warning appears when ensure cannot run.
 ## E. Full chain smoke (live credentials, Surge running)
 
 ```bash
-surgechain verify                     # [1/3] handshake, DNS, [3/3] NodeMaven GB/BT
+surgechain verify                     # [1/4] handshake, [2/4] DNS, [3/4] NodeMaven GB/BT, [4/4] UDP relay
 surgechain rotate                     # new residential exit IP
 ```
 Activate the profile in Surge, quit the Mullvad app, then browse
@@ -292,7 +293,7 @@ surgechain setup --location 'UK' --isp bt \
 # 4. The live measurements the sandbox cannot do (current code, not the old
 #    binary's transcript): does the 753 KB relay fetch through NodeMaven
 #    succeed on that network, and does the verify handshake complete?
-surgechain verify                # [1/3] handshake, [2/3] tunnel DNS, [3/3] NodeMaven
+surgechain verify                # [1/4] handshake, [2/4] tunnel DNS, [3/4] NodeMaven, [4/4] UDP relay
 tail -40 ~/.surgechain/bridge.log
 # bridge.log refusals/timeouts to the relay's 443/80/5001 = relay TCP ports
 # blocked on that network or the relay gone → `surgechain relay
@@ -306,10 +307,10 @@ running with the surgechain profile ACTIVE (Enhanced Mode ON), the Mullvad
 app QUIT (RUNBOOK §0).
 
 ```bash
-# 1. The routed NodeMaven check (slice 45) — verify [3/3] through the chain:
+# 1. The routed NodeMaven check (slice 45) — verify [3/4] through the chain:
 surgechain verify
 # expect:
-#   [3/3] NodeMaven credentials (through Mullvad when Surge is up)
+#   [3/4] NodeMaven credentials (through Mullvad when Surge is up)
 #   route: NodeMaven through Surge (127.0.0.1:6152) → Mullvad
 #   ✓ NodeMaven reachable, exit IP … GB … BT
 # The exit IP must still be the UK residential one (the check rides
@@ -324,7 +325,7 @@ surgechain config init   # enter a deliberately wrong NodeMaven password
 # 3. Bootstrap labels: quit Surge (or deactivate the profile), then:
 surgechain verify
 # expect: "route: direct to NodeMaven (bootstrap path — no usable Surge
-# listener)" and the [3/3] check still passing directly. Restart Surge.
+# listener)" and the [3/4] check still passing directly. Restart Surge.
 
 # 4. Surge-first API routes (slice 45) with the chain up:
 surgechain doctor --network
@@ -351,6 +352,63 @@ surgechain relay
 # state.json + profile + shim all pointing at the SAME new relay, and a
 # working chain afterwards (verify). Restore /tmp/Test.conf.safe if the
 # rehearsal is not wanted on the live profile.
+```
+
+## M. Run 33–36 fixes on the Mac (leak guard, UDP relay [4/4], fingerprint expectations)
+
+Prereq: the new build installed (step K.1), setup re-run with the NEW
+binary so the leak-guard keys and the [Host] pin are rendered, Surge
+ACTIVE with Enhanced Mode ON, the Mullvad app QUIT. For the UDP steps,
+the NodeMaven dashboard toggle starts OFF (refusal path), then ON.
+
+```bash
+# 0. The leak-guard rendering (slice 50, RUNBOOK §12d):
+surgechain setup --dry-run <the usual flags>
+# expect the guard keys in [General] (udp-policy-not-supported-behaviour=
+# REJECT, hijack-dns=*:53, encrypted-dns-server=https://8.8.8.8/dns-query,
+# encrypted-dns-follow-outbound-mode=true, icmp-forwarding=false,
+# ipv6-vif=auto), PROTOCOL,DOH,<NodeMaven> before FINAL, and the dry-run
+# note that the [Host] pin is NOT resolved offline.
+surgechain relay    # live re-render: [Host] gate.nodemaven.com = pinned IPs
+grep -n 'gate.nodemaven.com' <the profile>   # the [Host] pin line
+
+# 1. verify [4/4] with the dashboard UDP toggle OFF:
+surgechain verify
+# expect: [4/4] UDP relay … refused (rep 0x07) + the guidance naming
+# dashboard.nodemaven.com → Residential & Mobile → Proxy Setup →
+# Authentication → Residential card → Protocol SOCKS5 → "Enable UDP
+# support". verify exits 2. The route line says "UDP ASSOCIATE through
+# Surge (127.0.0.1:6152) → Mullvad; datagrams ride the VIF in Enhanced Mode".
+
+# 2. Turn the dashboard toggle ON, wait a minute, then:
+surgechain verify
+# expect: [4/4] ✓ UDP relay works, exit IP <UK residential> …
+#   ✓ UDP exit matches the TCP exit — WebRTC rides the same residential peer
+# (or a DIFFERS line + ipinfo geo; sticky substitution stays in the SAME
+# location, so a non-UK UDP exit FAILS verify — report it if seen).
+# NoAnswer instead → Enhanced Mode ON? The datagrams must ride the VIF;
+# NodeMaven's source-IP association behavior is UNVERIFIED until this runs.
+
+# 3. DNS-leak sites in Chrome (chain up): dnsleaktest.com / bash.ws
+# expect resolvers seen from the UK exit (DoH rides NodeMaven), NOT
+# Norway (the 10.64.0.1 Mullvad egress) and NOT the real country. Browser
+# Secure DNS left ON also rides NodeMaven (PROCESS-NAME rule). Anycast
+# resolver geo is PROBABLE UK, not guaranteed — record what it shows.
+
+# 4. WebRTC leak test (browserleaks.com/webrtc): srflx = the UK residential
+# IP (the TCP exit or the substituted UK peer), NOT the real IP, NOT
+# Norway. WebRTC stays fully ON — nothing disabled or hardened.
+
+# 5. Opt-outs (slice 50/51):
+surgechain setup --no-leak-guard <flags>   # guard keys + DOH rule + pin gone
+surgechain verify --no-udp-check           # [4/4] skipped
+# re-enable: setup without the flag (persisted; config init --leak-guard).
+
+# 6. Fingerprint expectations (slice 52, RUNBOOK §13d): ips.al/tls
+# TCP OS guess: Linux/Android (the residential exit peer — EXPECTED, not a
+# bug, not a TLS verdict); TLS client guess: Chromium; HTTP/2 browser-like;
+# RTT gap present (the chain). If the TLS guess is NOT Chromium → check
+# Surge [MITM] hostnames and any TLS-intercepting antivirus first.
 ```
 
 ## Still unverified after this plan
@@ -383,6 +441,16 @@ surgechain relay
   on live failures; the Surge-first API/DoH routes against the real
   filtering; the corrupt-profile rebuild from a real Surge-mangled file
   (the sandbox rehearsal synthesized the corruption).
+- Run 33–36 (M): the live DoH egress geo through the UK exit (anycast
+  resolver geo is PROBABLE UK, not guaranteed); the real WebRTC srflx
+  through NodeMaven's residential UDP (the dashboard toggle and the
+  gateway's source-IP association check are UNVERIFIED — the sandbox used
+  a fake gateway + fake UDP relay); NodeMaven's actual BND.ADDR behavior
+  (0.0.0.0 vs a concrete address — the re-pin path is unit/integration-
+  tested, not live); the TXT whoami path through the real residential UDP
+  peer (the wire format was confirmed from the sandbox, the chain path is
+  not); sticky substitution mid-session; the ips.al/tls readings on the
+  user's Mac (§13d expectations).
 - The §12 Surge settings checklist values on the user's Surge version
   (vif-lockdown is 6.13+ beta; the DNS-section defaults were read from the
   official manual, not measured on his Mac).
