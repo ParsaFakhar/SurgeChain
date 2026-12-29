@@ -1375,12 +1375,26 @@ fn relay(a: RelayArgs) -> Result<i32> {
         s.nodemaven.port,
     )
     .ok();
-    let (_mv, data) = api_relays(
+    // Same outer cache catch as locations: api_relays honors an explicit
+    // --api-proxy alone, but switching relay may still answer from the
+    // cache when that proxy is down (rotation needs no live API).
+    let data = match api_relays(
         &dir,
         s.mullvad_account.as_deref(),
         a.common.api_proxy.as_deref(),
         nm_proxy.as_deref(),
-    )?;
+    ) {
+        Ok((_mv, d)) => d,
+        Err(e) => match crate::relay::load_cache(&dir) {
+            Some((d, age)) => {
+                log::warn(format!(
+                    "  every API route failed; using the cached relay list ({age})"
+                ));
+                d
+            }
+            None => return Err(e),
+        },
+    };
     let want =
         a.wg.mullvad_location
             .clone()
