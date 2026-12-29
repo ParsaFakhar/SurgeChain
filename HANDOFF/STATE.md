@@ -308,10 +308,15 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     flag, evict too, dead explicit proxy alone, locations from cache /
     keeps API error without cache). Live route-switching is macOS/live
     API only (TEST_PLAN).
-44. TODO — Mullvad server rotation: pick ANOTHER server in the SAME
-    location (e.g. a different Norway/Oslo relay), with an optional
-    country/location change; reuse the relay plumbing + cache. Files:
-    src/cli.rs, src/commands/mod.rs (relay/rotate), src/relay.rs, tests.
+44. IN PROGRESS (run 30; files: src/relay.rs, src/commands/mod.rs,
+    unit tests in relay.rs) — Mullvad server rotation: pick ANOTHER
+    server in the SAME location (e.g. a different Norway/Oslo relay),
+    with an optional country/location change (already exists:
+    --mullvad-location). Design in NEXT ACTION: pick_relay_avoiding +
+    relay() passes the current hostname; explicit hostname wins;
+    empty-after-exclusion pool widens to the country, single-relay
+    country keeps the current one with a warning. Reuses the relay
+    plumbing + cache (api_relays already in relay()).
 45. TODO — NodeMaven only through Mullvad (user demand): audit every direct
     NodeMaven dial (setup preflight, verify [3/3], rotate post-check,
     doctor, trusted DoH); route through the tunnel/Surge listener when it
