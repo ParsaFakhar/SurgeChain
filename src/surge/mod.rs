@@ -215,7 +215,9 @@ fn general_block(p: &ProfileParams, include_routes: bool) -> Vec<String> {
     v.push("ipv6 = false\n".into());
     if p.leak_guard {
         v.push("# Leak guard: DNS and WebRTC UDP must exit at the residential proxy,\n".into());
-        v.push("# not at the Mullvad relay or the real network. --no-leak-guard opts out.\n".into());
+        v.push(
+            "# not at the Mullvad relay or the real network. --no-leak-guard opts out.\n".into(),
+        );
         v.push("udp-policy-not-supported-behaviour = REJECT\n".into());
         v.push("hijack-dns = *:53\n".into());
         v.push("encrypted-dns-server = https://8.8.8.8/dns-query\n".into());
@@ -284,10 +286,7 @@ fn rule_block(p: &ProfileParams) -> Vec<String> {
 /// IP mapping keeps DoH on the residential exit. Omitted when opted out,
 /// when the host is already an IP literal, or when no addresses resolved.
 fn host_block(p: &ProfileParams) -> Vec<String> {
-    if !p.leak_guard
-        || p.nm_host_ips.is_empty()
-        || p.nm_host.parse::<std::net::IpAddr>().is_ok()
-    {
+    if !p.leak_guard || p.nm_host_ips.is_empty() || p.nm_host.parse::<std::net::IpAddr>().is_ok() {
         return Vec::new();
     }
     vec![

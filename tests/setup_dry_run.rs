@@ -248,7 +248,10 @@ fn dry_run_no_leak_guard_flag_restores_the_old_sample() {
         "ipv6-vif",
         "PROTOCOL,DOH",
     ] {
-        assert!(!stdout.contains(needle), "opt-out must drop {needle}:\n{stdout}");
+        assert!(
+            !stdout.contains(needle),
+            "opt-out must drop {needle}:\n{stdout}"
+        );
     }
     assert!(stdout.contains("dns-server = 10.64.0.1"), "{stdout}");
     assert!(stdout.contains("FINAL,Mullvad"), "{stdout}");
