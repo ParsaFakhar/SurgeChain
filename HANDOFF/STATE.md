@@ -500,12 +500,17 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     src/state.rs, src/config.rs, src/cli.rs, src/commands/mod.rs,
     tests/surge.rs, tests/state.rs, tests/setup_dry_run.rs. Live DoH-egress
     geo + WebRTC srflx are macOS-only (TEST_PLAN, slice 53).
-51. TODO (run 33) — verify [4/4] UDP-relay check: SOCKS5 UDP ASSOCIATE
-    probe (via Surge's SOCKS5 inbound when up, labeled bootstrap direct
-    otherwise) + a DNS whoami query to reveal the UDP exit IP; compare
-    with the TCP exit; guidance when ASSOCIATE is refused (dashboard
-    toggle). Files: src/net/mod.rs (or new src/net/udp.rs),
-    src/commands/mod.rs, tests/.
+51. IN PROGRESS (run 35) — verify [4/4] UDP-relay check: raw SOCKS5 UDP
+    ASSOCIATE probe + DNS whoami (TXT whoami.ds.akahelp.net @8.8.8.8,
+    fallback A myip.opendns.com @208.67.222.222) to reveal the UDP exit IP;
+    TCP control rides the ConnectForwarder when Surge is up (bootstrap
+    direct otherwise, pinned host_ips preferred for the direct dial);
+    compare with the TCP exit (geo via ipinfo.io/<ip>/json when different);
+    dashboard-toggle guidance on refusal; --no-udp-check opt-out; verify
+    labels renumbered to /4 ([2/4] = the tunnel-DNS data-plane line).
+    Design rationale in Notes (run 35). Files: src/net/udp.rs (new),
+    src/net/mod.rs, src/cli.rs, src/commands/mod.rs, tests/udp.rs (new),
+    tests/nm_route.rs.
 52. TODO (run 33) — TLS-fingerprint research (ips.al/tls "linux/android"
     on macOS): what the site fingerprints (JA3/JA4/HTTP2), whether a
     SOCKS5/WireGuard/TCP-shim chain can alter a ClientHello (expected:
