@@ -359,6 +359,30 @@ mod tests {
     }
 
     #[test]
+    fn forwarder_closes_the_client_when_the_upstream_is_dead() {
+        // Bind then drop: a fast, deterministic "connection refused".
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead = l.local_addr().unwrap();
+        drop(l);
+        let f = ConnectForwarder::spawn(dead, "example.com:443").unwrap();
+        let mut s = TcpStream::connect(f.local_addr()).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut b = [0u8; 1];
+        // EOF, not a fake tunnel: the transport failure must reach reqwest.
+        assert_eq!(s.read(&mut b).unwrap(), 0);
+    }
+
+    #[test]
+    fn dropping_the_forwarder_stops_the_accept_loop_and_frees_the_port() {
+        let f = ConnectForwarder::spawn("127.0.0.1:1".parse().unwrap(), "example.com:443").unwrap();
+        let addr = f.local_addr();
+        assert!(TcpStream::connect_timeout(&addr, Duration::from_secs(2)).is_ok());
+        drop(f);
+        // The listener is gone: the same port can be bound again.
+        assert!(TcpListener::bind(addr).is_ok());
+    }
+
+    #[test]
     fn build_applies_connect_timeout_to_a_blackholed_ip() {
         // 192.0.2.0/24 (TEST-NET-1) is never routable: the SYN gets no reply
         // (blackhole) or an immediate unreachable error. With a 400 ms
