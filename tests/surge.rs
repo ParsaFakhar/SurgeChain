@@ -163,10 +163,12 @@ fn unrelated_settings_survive_byte_for_byte() {
         assert!(out.contains(line), "user line destroyed: {line:?}");
     }
     // The taken-over keys appear exactly once inside [General], managed.
+    // count_key (exact key): the guard adds encrypted-dns-server / ipv6-vif,
+    // which contain "dns-server" / "ipv6" as substrings.
     let general = section_body(&out, "General");
-    assert_eq!(count(general, "dns-server"), 1);
+    assert_eq!(count_key(general, "dns-server"), 1);
     assert!(general.contains("dns-server = 10.64.0.1"));
-    assert_eq!(count(general, "ipv6"), 1);
+    assert_eq!(count_key(general, "ipv6"), 1);
     assert!(general.contains("ipv6 = false"));
     // Unrelated sections untouched.
     for s in [
@@ -216,7 +218,7 @@ fn legacy_python_template_is_taken_over_without_duplicates() {
         "route line duplicated"
     );
     let general = section_body(&out, "General");
-    assert_eq!(count(general, "dns-server"), 1);
+    assert_eq!(count_key(general, "dns-server"), 1);
     // And idempotent on the legacy shape too.
     assert_eq!(merge_profile(&out, &p).unwrap(), out);
 }
