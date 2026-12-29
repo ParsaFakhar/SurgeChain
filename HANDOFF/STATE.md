@@ -371,14 +371,25 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     label/wiring ×2). Files: src/net/mod.rs, src/commands/mod.rs,
     tests/socks5.rs, tests/nm_route.rs (new). Live chain behavior is
     macOS-only (TEST_PLAN step L, slice 47).
-46. IN PROGRESS (run 32; files: HANDOFF/SOURCES.md, RUNBOOK.md) —
-    research + Surge settings checklist: DNS timeout 10.64.0.1:53 /
-    near-zero throughput under Chrome load (TCP head-of-line blocking +
-    hotspot NAT64/DNS64 hijack evidence); a concrete Surge app ON/OFF/values
-    list incl. the DNS section. Research re-fetched + CONFIRMED this run
-    (kb FAQ, DNS overview/advanced/encrypted-dns, Enhanced Mode,
-    wireguard.com limitations, tailscale#15526); rows + RUNBOOK section
-    to land.
+46. DONE (run 32; checks green on the final tree: build OK, 341/0,
+    clippy/fmt clean; docs-only, no code changed) — research + Surge
+    settings checklist. SOURCES rows (7c90adc): kb FAQ (2000 ms
+    handshake → 2000 ms DNS probe = the poor-network notification;
+    DNS-hijack failure → IP-only Dashboard; QUIC double-retransmission
+    meltdown; VIF conflicts AdGuard/Viscosity/Little Snitch; skip-proxy
+    semantics; Managed-profile edit refusal), DNS advanced (fake-IP
+    198.18.0.2, pool 198.18.0.0/15, TTL 30 s, hijack-dns, always-real-ip,
+    allow-dns-svcb false), encrypted-dns (traditional servers then only
+    connectivity-test + bootstrap; follow-outbound-mode DEFAULT FALSE =
+    DIRECT), Enhanced Mode + vif-lockdown (Mac 6.13+ beta), wireguard.com
+    (TCP mode explicitly unsupported — validates the shim), tailscale
+    #15526 (172.20.10.* = Apple hotspot, CONFIRMED), DNS64 octet-embedding
+    analysis (mechanism confirmed, field attribution PROBABLE), overview
+    re-fetch (5 s lookup fail, immediate connection fail Mac 6.12+,
+    optimistic cache). RUNBOOK §12 (79eb78d): 12a mechanism + mitigations
+    (keep block-quic, rotate relay, reduce parallel load, --dns-fallback
+    trade-off), 12b app ON/OFF/values table incl. the DNS section, 12c
+    hotspot immunity (socks5h + tunnel DNS + relay-by-IP).
 47. TODO — final write-up (last slice): RUNBOOK (slice-45 routing +
     bootstrap exception) + TEST_PLAN (new step L: live routed check,
     Auth-final, fallback labels, profile-corruption recovery rehearsal)
@@ -388,31 +399,20 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 46 (research + Surge settings checklist). Research re-fetched and
-CONFIRMED this run (rows to land in SOURCES.md with the slice-46 commit):
-Surge kb FAQ (DNS-hijack failure → IP-only dashboard, DoH/DoT browsers
-bypass the hijack; poor-network notification = TCP handshake >2000 ms
-then a 2000 ms DNS probe to ALL traditional servers; QUIC blocked
-because TCP-over-TCP double retransmission meltdown; Enhanced Mode
-conflicts: AdGuard/Viscosity/Little Snitch), DNS overview (concurrent
-queries, resend 1/2/4 s, lookup FAILS at 5 s — Mac 6.12+; empty answers
-valid; optimistic cache), DNS advanced (fake-IP responder 198.18.0.2
-macOS, pool 198.18.0.0/15, TTL 30 s; hijack-dns = *:53; always-real-ip;
-allow-dns-svcb default false), encrypted-dns (traditional servers then
-ONLY connectivity-test + bootstrap; encrypted-dns-follow-outbound-mode
-default false = DIRECT — on a hostile network DoH must follow outbound
-or use tcp:// via the tunnel), Enhanced Mode (VIF default route,
-TCP/UDP/ICMP only; vif-lockdown Mac 6.13+ beta blocks the quit/crash
-leak; tun-excluded-routes), wireguard.com known-limitations (TCP mode
-explicitly unsupported, TCP-over-TCP terrible — obfuscation is an upper
-layer's job, validates the shim), tailscale#15526 (172.20.10.* = Apple
-Personal Hotspot, open). Deliverable: SOURCES rows + RUNBOOK section
-explaining the 10.64.0.1:53 timeout / near-zero throughput under Chrome
-load (TCP-over-TCP head-of-line blocking on the single shim connection;
-10.64.0.1 reachable ONLY inside the tunnel, so the notification fires
-when the shim stalls) + a concrete Surge app ON/OFF/values checklist
-incl. the DNS section. Then 47 (final write-up: TEST_PLAN step L,
-CHANGELOG runs 26–32, FINAL.md, STATE). Outstanding USER actions:
+Slice 47 (final write-up, last slice): (1) RUNBOOK — document the
+slice-45 routing change where the API/NodeMaven routes are described
+(§10/§11b): Surge-first while the chain is up, the labeled direct
+bootstrap exception (first setup has no tunnel), verify [3/3] new label;
+cross-reference §12. (2) TEST_PLAN — run-32 header (341 tests) + new
+step L: live routed NodeMaven check through Surge (ok + Auth-final +
+transport-fallback labels), doctor --network Surge/NodeMaven-via-Mullvad
+routes, and the profile-corruption recovery rehearsal (relay/doctor
+--fix rebuilds from the newest clean .bak-*). (3) CHANGELOG runs 26–32
+section. (4) SOURCES run-32 final row. (5) FINAL.md rewritten for runs
+26–32 (changelog, root causes, assumptions, problems, sources, untested).
+(6) STATE slice 47 DONE + PROJECT COMPLETE. Checks green on the final
+tree; docs-only commits after. NO binary deliverable (user builds on
+macOS); exact commands in the chat reply. Outstanding USER actions:
 TEST_PLAN I/J/K/L + the run-27 steps; credential rotation + history
 purge (security).
 
