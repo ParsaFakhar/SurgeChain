@@ -1402,12 +1402,7 @@ fn relay(a: RelayArgs) -> Result<i32> {
     // Rotation: land on ANOTHER server than the one in use (same location
     // by default; --mullvad-location changes it). An explicit hostname
     // request still wins inside pick_relay_avoiding.
-    let r = pick_relay_avoiding(
-        &data,
-        Some(&want),
-        &mut OsRng,
-        Some(&s.relay.hostname),
-    )?;
+    let r = pick_relay_avoiding(&data, Some(&want), &mut OsRng, Some(&s.relay.hostname))?;
     s.relay.hostname = r.hostname.clone();
     s.relay.location = r.location.clone();
     s.relay.ipv4 = r.ipv4_addr_in.clone();

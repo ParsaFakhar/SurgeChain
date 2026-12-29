@@ -584,9 +584,13 @@ mod tests {
             }
         }
         for seed in 1..=10u64 {
-            let r =
-                pick_relay_avoiding(&data, Some("no-bgo"), &mut TestRng(seed), Some("no-bgo-wg-001"))
-                    .unwrap();
+            let r = pick_relay_avoiding(
+                &data,
+                Some("no-bgo"),
+                &mut TestRng(seed),
+                Some("no-bgo-wg-001"),
+            )
+            .unwrap();
             assert_eq!(r.hostname, "no-bgo-wg-001");
         }
     }
@@ -603,7 +607,12 @@ mod tests {
     #[test]
     fn no_avoidance_matches_pick_relay_exactly() {
         for seed in 1..=20u64 {
-            for want in [None, Some("no-osl"), Some("Norway/Oslo"), Some("no-osl-wg-002")] {
+            for want in [
+                None,
+                Some("no-osl"),
+                Some("Norway/Oslo"),
+                Some("no-osl-wg-002"),
+            ] {
                 let a = pick_relay(&fixture(), want, &mut TestRng(seed)).unwrap();
                 let b = avoid(want, None, seed);
                 let c = avoid(want, Some("   "), seed);
