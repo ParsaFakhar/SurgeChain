@@ -26,7 +26,8 @@ pub enum Command {
     Install(InstallArgs),
     /// New NodeMaven session → new residential IP
     Rotate(RotateArgs),
-    /// Switch Mullvad relay / TCP port
+    /// Rotate Mullvad server: another relay in the same location by default;
+    /// --mullvad-location changes city/country; also switches TCP ports
     Relay(RelayArgs),
     /// Handshake + tunnel DNS + NodeMaven checks
     Verify(VerifyArgs),
@@ -116,7 +117,8 @@ pub struct NmArgs {
 #[derive(Args, Clone)]
 pub struct WgArgs {
     /// Relay: 'Norway', 'Norway/Oslo', 'no-osl' or 'no-osl-wg-001'.
-    /// Default: same country as --location
+    /// Default: setup = same country as --location; relay = the current
+    /// location, on a DIFFERENT server than the one in use
     #[arg(long)]
     pub mullvad_location: Option<String>,
     /// Comma-separated udp2tcp ports, tried in order. Setup default:
