@@ -434,21 +434,31 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 48. DONE (run 33) — session-start audit above + baseline checks on the
     unchecked tree: build OK, 341/0, clippy -D warnings clean, fmt clean
     (stable 1.101.0). No code changes. Files: HANDOFF/STATE.md.
-49. IN PROGRESS (run 33) — research the leak paths BEFORE changing code: how
-    Surge routes UDP (SOCKS5 udp-relay + UDP ASSOCIATE through
-    underlying-proxy WireGuard), whether NodeMaven supports UDP at all,
-    where 10.64.0.1 answers egress (Mullvad relay country), what
-    dnsleaktest/browserleaks-style sites actually measure, WebRTC
-    host/mDNS/srflx candidates under a VIF, and how each field symptom
-    (Norway / USA / real IP / different UK IP) can arise. Label every
-    mechanism confirmed/probable/unverified; SOURCES rows. Deliverable:
-    a written diagnosis + a feasible fix design that keeps WebRTC ON.
-    Files: HANDOFF/SOURCES.md, HANDOFF/STATE.md.
-50. TODO (run 33) — implement the slice-49 fix design (profile DNS/UDP/
-    routing changes + any new check command) with tests; exact scope
-    fixed after the research. Files: TBD (likely src/surge/mod.rs,
-    src/commands/mod.rs, src/cli.rs, tests/).
-51. TODO (run 33) — TLS-fingerprint research (ips.al/tls "linux/android"
+49. DONE (run 33; research-only, no code changed; baseline checks green) —
+    leak-path research: 12 SOURCES rows (Surge udp/socks5/general/
+    encrypted-dns/dns-overview manuals, NodeMaven UDP/sticky/filter docs,
+    Mullvad dns-leaks guide, dnsleaktest mechanism, WebRTC candidate
+    semantics). Diagnosis + fix design in Notes below, every mechanism
+    labelled confirmed/probable/unverified. Key findings: NodeMaven
+    residential UDP needs a dashboard toggle (OFF by default); Surge
+    DoH goes DIRECT unless follow-outbound-mode=true, and falls back to
+    DIRECT when the matched proxy's server is a domain (needs a [Host]
+    pin); 10.64.0.1 egresses at the Mullvad relay (Norway); sticky-peer
+    substitution explains "different UK IP"; browser DoH is the probable
+    "USA". Files: HANDOFF/SOURCES.md, HANDOFF/STATE.md.
+50. TODO (run 33) — implement the slice-49 fix design (a)–(e): managed
+    [General] leak-guard keys, PROTOCOL,DOH rule, [Host] gate pin at
+    render time, --no-leak-guard opt-out persisted in state/config.
+    Files: src/surge/mod.rs, src/state.rs, src/config.rs, src/cli.rs,
+    src/commands/mod.rs, tests/surge.rs, tests/state.rs (+ setup dry-run
+    assertions).
+51. TODO (run 33) — verify [4/4] UDP-relay check: SOCKS5 UDP ASSOCIATE
+    probe (via Surge's SOCKS5 inbound when up, labeled bootstrap direct
+    otherwise) + a DNS whoami query to reveal the UDP exit IP; compare
+    with the TCP exit; guidance when ASSOCIATE is refused (dashboard
+    toggle). Files: src/net/mod.rs (or new src/net/udp.rs),
+    src/commands/mod.rs, tests/.
+52. TODO (run 33) — TLS-fingerprint research (ips.al/tls "linux/android"
     on macOS): what the site fingerprints (JA3/JA4/HTTP2), whether a
     SOCKS5/WireGuard/TCP-shim chain can alter a ClientHello (expected:
     no — TLS is end-to-end), Surge MITM re-origination as the probable
@@ -456,21 +466,19 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     without touching the browser. SOURCES rows + RUNBOOK guidance;
     code only if a feasible lever exists. Files: HANDOFF/SOURCES.md,
     RUNBOOK.md (+ code if feasible).
-52. TODO (run 33) — final write-up, last slice: RUNBOOK + TEST_PLAN
+53. TODO (run 33) — final write-up, last slice: RUNBOOK + TEST_PLAN
     run-33 steps, CHANGELOG, SOURCES audit row, FINAL.md rewrite, STATE.
     Deliverable: docs + exact macOS commands (no Linux binary hand-off).
 
 ## NEXT ACTION
 
-Slice 49: record the leak-path research in SOURCES.md + a written
-diagnosis (mechanisms for Norway / USA / real IP / different UK IP, each
-labelled confirmed/probable/unverified) and the fix design that keeps
-WebRTC ON. Research already gathered this run (Surge udp/socks5/general/
-encrypted-dns manual pages, NodeMaven UDP + sticky-session docs); remaining:
-what dnsleaktest-style sites measure + WebRTC candidate behavior under a
-VIF, then write the rows + diagnosis. Outstanding USER actions from run 32
-remain: macOS build + TEST_PLAN A–L, RUNBOOK §12b checklist, credential
-rotation + history purge (35ca652).
+Slice 50: implement the leak-guard profile changes (fix design (a)–(e)
+in Notes) with tests. Outstanding USER actions from run 32 remain: macOS
+build + TEST_PLAN A–L, RUNBOOK §12b checklist, credential rotation +
+history purge (35ca652). NEW user action found this run: NodeMaven
+dashboard → Residential & Mobile → Proxy Setup → Authentication →
+Residential card → Protocol SOCKS5 → "Enable UDP support" (required for
+WebRTC UDP to ride the residential exit; the tool cannot toggle it).
 
 ## How to check (fresh sandbox)
 
@@ -517,6 +525,63 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
 ## Notes
 
+- Run 33, slice-49 DIAGNOSIS (rows in SOURCES.md; labels per protocol):
+  * DNS-leak test shows NORWAY — CONFIRMED mechanism: [General]
+    dns-server = 10.64.0.1 is Mullvad's in-tunnel resolver; its queries
+    egress at the MULLVAD RELAY (Norway/Oslo), not at the residential
+    exit. dnsleaktest-style sites show the RESOLVER's egress, so UK web
+    IP + Norway resolver is exactly what the current profile produces.
+  * WebRTC srflx shows NORWAY — PROBABLE: STUN UDP that does NOT ride
+    NodeMaven (non-Chrome browser/process-rule miss, or udp-relay=false
+    per old RUNBOOK §6 advice, or NodeMaven UDP ASSOCIATE rejected) ends
+    at FINAL,Mullvad (UDP-capable) → egress Mullvad Norway.
+  * WebRTC/DNS shows REAL IP — PROBABLE paths: Enhanced Mode OFF (system
+    proxy carries no UDP → STUN goes direct); ipv6-vif disabled (default)
+    → raw IPv6 bypasses the VIF entirely on dual-stack networks;
+    udp-policy-not-supported-behaviour=DIRECT (user/older Surge).
+    Which one fired in the field is UNVERIFIED until TEST_PLAN runs.
+  * USA result — PROBABLE: browser Secure DNS/DoH (Chrome/Brave/Edge) or
+    Firefox default Cloudflare DoH adds a second resolver; Mullvad's own
+    leak guide names this as the classic cause; Cloudflare/Google anycast
+    egress is often geo-located USA. NodeMaven UDP exit differing from
+    the TCP exit is a second candidate (UNVERIFIED). The quality filter
+    (-filter-medium) does NOT relax country targeting (CONFIRMED) → not
+    the cause.
+  * DIFFERENT UK IP — CONFIRMED mechanism: NodeMaven sticky substitutes
+    a NEW IP from the SAME location when the peer goes offline; a new
+    -sid- (every setup/rotate mints one) also changes the IP. Expected
+    provider behavior, not a tool bug; the tool can DETECT it (compare
+    exit IPs) but cannot prevent peer drop.
+- Run 33, slice-50 FIX DESIGN (keeps WebRTC fully ON — no browser
+  hardening, no STUN blocking): route DNS and WebRTC UDP through the
+  SAME residential exit.
+  (a) [General] managed additions: udp-policy-not-supported-behaviour =
+      REJECT (explicit, never DIRECT); hijack-dns = *:53 (hardcoded
+      resolvers get fake-IP answers → resolved through the chain);
+      encrypted-dns-server = https://8.8.8.8/dns-query + encrypted-dns-
+      follow-outbound-mode = true (DoH rides the rules → UK exit;
+      IP-literal URL = no bootstrap hostname); icmp-forwarding = false
+      (no direct-ICMP leak); ipv6-vif = auto (capture raw v6 into the
+      chain instead of bypassing). dns-server stays 10.64.0.1 (now only
+      connectivity-test/bootstrap — tunnel, no local leak); ipv6 stays
+      false.
+  (b) [Rule] managed addition: PROTOCOL,DOH,<NodeMaven> before FINAL.
+  (c) [Host] managed block: gate.nodemaven.com = <A records> pinned at
+      render time — REQUIRED: Surge falls back to DIRECT for encrypted
+      DNS whose proxy policy server is a domain (loop guard). Resolve
+      via the tool's trusted DoH view; omit + warn if unresolvable.
+  (d) NodeMaven dashboard "Enable UDP support" (Residential + SOCKS5) =
+      USER action, documented; with it ON, the existing udp-relay=true
+      carries STUN UDP via NodeMaven (underlying Mullvad) → srflx = UK
+      residential IP. The tool cannot toggle the dashboard.
+  (e) Opt-out --no-leak-guard (persisted like dns_fallback) restores the
+      pre-slice-50 General/Rule/Host rendering for hostile-network
+      debugging.
+  Residual honesty: DoH via UK exit makes the resolver SEE a UK client;
+  Google/Cloudflare anycast egress geo-location is PROBABLE UK, not
+  guaranteed — TEST_PLAN must verify on the Mac. Browser Secure DNS, if
+  left ON, also rides NodeMaven (PROCESS-NAME rule) so its resolver also
+  sees a UK client.
 - Run 32: fifth cut-off, first time the CODE survived — run 31 pushed
   six wip commits (forwarder, routing, all tests) and died before the
   checks/done commit/SOURCES rows. LAST_RUN's "341/0, CLIPPY=0, FMT=0"
