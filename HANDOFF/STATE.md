@@ -1,31 +1,26 @@
-# STATE — Run 30
+# STATE — Run 31
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
-## Session-start audit (run 30, confirmed from git + checks)
+## Session-start audit (run 31, confirmed from git + checks)
 
-- Last `done:` = e6b4d08 (slice 42). Unchecked range e6b4d08..HEAD:
-  8dee12c (slice-43 declaration, STATE only), dff1e6d (user emptied
-  LAST_RUN.md), ca9af98 (run-29 audit, STATE only), 43003e2 (slice-43
-  CODE, src/commands/mod.rs), 620e9db (6 unit tests), f6a4eb5
-  (tests/devices.rs, 6 binary tests), 9b4db44 (user LAST_RUN note: the
-  run-29 session was cut off AFTER claiming 318/0 green, BEFORE the
-  done commit / STATE update).
-- Slice-43 code + tests read in full: complete, nothing half-written.
-  account_or_ask = flag/env → state.json → config.json → prompt (last
-  resort); nm_proxy_from_dir = state full username → config base login;
-  api_client (devices/evict) = explicit --api-proxy alone, else cheap
-  probe_api (Range bytes=0-0, 12 s) per route direct → NodeMaven (saved
-  creds) → Surge 6152, first 2xx wins; locations = api_relays + outer
-  cache catch (also covers a dead explicit proxy).
-- LAST_RUN claim VERIFIED here on the unchecked tree BEFORE any change:
-  build OK, 318 tests / 0 failed (+12 vs slice-42's 306), clippy
-  -D warnings exit 0, fmt clean. Fresh sandbox: rustup stable 1.101.0,
-  cc + pgrep present, 8 GB RAM / 4 cores. Slice 43 marked DONE below.
+- Last `done:` = 03ba714 (slice 44). Unchecked range 03ba714..HEAD:
+  0fc6a78 (slice-45 IN PROGRESS declaration, STATE only) + 856a487 (user
+  LAST_RUN note: the run-30 session was cut off while claiming to append
+  forwarder tests to tests/socks5.rs).
+- LAST_RUN claim CHECKED: grep finds NO ConnectForwarder / nm_check_routed
+  anywhere in src/ or tests/ — the claimed slice-45 edits were chat-only
+  and lost (fourth occurrence of the cut-off pattern). Slice 45 has NO
+  code; implement from the NEXT ACTION design. HANDOFF-only range →
+  nothing to repair.
+- Baseline VERIFIED on the unchecked tree BEFORE any change: build OK,
+  330 tests / 0 failed, clippy -D warnings exit 0, fmt clean. Fresh
+  sandbox: rustup stable 1.101.0 installed; cc + pgrep present; 8 GB
+  RAM / 4 cores.
 - The 524-line field transcript (git 27d1849) remains the demand source
-  for slices 44–47; the current LAST_RUN adds no new demand.
+  for slices 45–47; the current LAST_RUN adds no new demand.
 
 ## Run-27 audit + field findings (basis for slices 42–47)
 
@@ -80,8 +75,13 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
   rotate + purge remain user actions. Transcript creds declared fake by
   the user (unverified). Agent files/replies use placeholders only.
 
-## Earlier audits (runs 20–28, compressed; details in SOURCES/FINAL/CHANGELOG)
+## Earlier audits (runs 20–30, compressed; details in SOURCES/FINAL/CHANGELOG)
 
+- Run 30: unchecked range = slice-43 code+tests (run-29 wip, complete) +
+  user LAST_RUN note. Baseline 318/0 green → slice 43 done commit; slice
+  44 landed 330/0 (+12). Slice-45 research done (reqwest#2947: one proxy
+  per client, no chaining → hand-built CONNECT forwarder); the slice-45
+  code edits were claimed in chat but never pushed (see run-31 audit).
 - Run 29: unchecked range HANDOFF-only (slice-43 declaration, no code;
   user emptied LAST_RUN.md). Baseline 306/0 green. Implemented slice-43
   code + tests in wip commits, claimed 318/0, cut off before the done
@@ -327,8 +327,9 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     honored, country change, single-relay location widens, no-cache keeps
     the API error + state untouched). Files: src/relay.rs,
     src/commands/mod.rs, src/cli.rs, tests/relay.rs.
-45. IN PROGRESS (run 30; files: src/net/mod.rs, src/commands/mod.rs,
-    src/nodemaven/mod.rs, tests/socks5.rs or new tests/forwarder.rs) —
+45. IN PROGRESS (run 31; run-30 chat-only edits lost, NO code yet; files:
+    src/net/mod.rs, src/commands/mod.rs, tests/socks5.rs, new
+    tests/nm_route.rs) —
     NodeMaven only through Mullvad (user demand): audit every direct
     NodeMaven dial (setup preflight, verify [3/3], rotate post-check,
     config init, doctor/trusted DoH); route through Surge's 6152 listener
@@ -376,6 +377,9 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
+Run 31: fresh sandbox — toolchain installed via rustup (stable 1.101.0);
+baseline green on the unchecked tree (330/0, clippy/fmt clean) before any
+change; slice-45 code confirmed ABSENT (chat-only loss).
 Run 30: fresh sandbox — toolchain installed via rustup (stable 1.101.0);
 baseline green on the unchecked tree (318/0, clippy/fmt clean) before any
 change; slice 43 done commit landed. Slice 44 landed: 330/0 (+12),
@@ -402,6 +406,10 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
 ## Notes
 
+- Run 31: LAST_RUN says the run-30 session was cut off "appending the
+  forwarder integration tests to tests/socks5.rs" — nothing was pushed
+  (grep: no ConnectForwarder/nm_check_routed in the tree). Chat is not
+  evidence; slice 45 is implemented from scratch this run.
 - Run 30, slice-45 research (confirmed): reqwest attaches ONE proxy per
   client and cannot chain them (seanmonstar/reqwest#2947, still open).
   SOCKS5-over-HTTP-CONNECT chaining must be built by hand: a local
