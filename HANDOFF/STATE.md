@@ -572,14 +572,15 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     but loses the UK residential IP); UA spoofing refused per task
     constraints. Deliverables: 4 SOURCES rows (2b62835) + RUNBOOK §13a–d
     (b08db65). Files: HANDOFF/SOURCES.md, RUNBOOK.md, HANDOFF/STATE.md.
-53. TODO (run 33) — final write-up, last slice: RUNBOOK §12b DNS rows
-    refreshed for the slice-50 leak-guard rendering (found stale run 36:
-    encrypted-dns-server/hijack-dns are now MANAGED defaults, not "leave
-    unset") + §11 verify [4/4] mention; TEST_PLAN run-36 header (377) +
-    step M (leak-guard + UDP-relay + fingerprint expectations on the Mac)
-    + unverified items; CHANGELOG runs 33–36; SOURCES audit row; FINAL.md
-    rewrite; STATE. Deliverable: docs + exact macOS commands (no Linux
-    binary hand-off).
+53. IN PROGRESS (run 36) — final write-up, last slice: RUNBOOK §12b DNS
+    rows refreshed for the slice-50 leak-guard rendering (found stale run
+    36: encrypted-dns-server/hijack-dns are now MANAGED defaults, not
+    "leave unset") + verify [4/4] mentions; TEST_PLAN run-36 header (377)
+    + step M (leak-guard + UDP-relay + fingerprint expectations on the
+    Mac) + unverified items; CHANGELOG runs 33–36; SOURCES audit row;
+    FINAL.md rewrite; STATE. Files: RUNBOOK.md, HANDOFF/TEST_PLAN.md,
+    CHANGELOG.md, HANDOFF/SOURCES.md, HANDOFF/FINAL.md, HANDOFF/STATE.md.
+    Deliverable: docs + exact macOS commands (no Linux binary hand-off).
 
 ## NEXT ACTION
 
