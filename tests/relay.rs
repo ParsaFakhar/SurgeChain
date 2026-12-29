@@ -185,3 +185,147 @@ fn count_markers(text: &str) -> i64 {
         })
         .sum()
 }
+
+// ── Slice 44: rotation (binary, OFFLINE) ────────────────────────────────────
+//
+// A dead explicit --api-proxy fails fast and is honored alone for the API
+// fetch; the relay cache then answers, so no live API or NodeMaven traffic
+// can happen. stdin is null: a prompt would be a bug, never a hang.
+
+use std::net::TcpListener;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+
+/// Two Oslo servers + one Bergen + one Gothenburg: enough to prove
+/// same-location rotation, country widening and a country change.
+const RELAYS_CACHE: &str = r#"{
+  "wireguard": {"relays": [
+    {"hostname": "no-osl-wg-001", "location": "no-osl", "active": true,
+     "weight": 100, "ipv4_addr_in": "192.0.2.10",
+     "public_key": "Zm9vYmFyYmF6cXV1eGNvcmdlZ3JhdWx0Z2FycGx5"},
+    {"hostname": "no-osl-wg-002", "location": "no-osl", "active": true,
+     "weight": 100, "ipv4_addr_in": "192.0.2.11",
+     "public_key": "Zm9vYmFyYmF6cXV1eGNvcmdlZ3JhdWx0Z2FycGx5"},
+    {"hostname": "no-bgo-wg-001", "location": "no-bgo", "active": true,
+     "weight": 100, "ipv4_addr_in": "192.0.2.12",
+     "public_key": "Zm9vYmFyYmF6cXV1eGNvcmdlZ3JhdWx0Z2FycGx5"},
+    {"hostname": "se-got-wg-001", "location": "se-got", "active": true,
+     "weight": 100, "ipv4_addr_in": "192.0.2.20",
+     "public_key": "Zm9vYmFyYmF6cXV1eGNvcmdlZ3JhdWx0Z2FycGx5"}
+  ]},
+  "locations": {
+    "no-osl": {"country": "Norway", "city": "Oslo"},
+    "no-bgo": {"country": "Norway", "city": "Bergen"},
+    "se-got": {"country": "Sweden", "city": "Gothenburg"}
+  }
+}"#;
+
+/// Bind then drop: connecting to the port is a fast "connection refused".
+fn dead_proxy() -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    drop(l);
+    format!("http://127.0.0.1:{port}")
+}
+
+fn rotation_dir(state: &str) -> TempDir {
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("state.json"), state).unwrap();
+    fs::write(d.path().join("relays.json"), RELAYS_CACHE).unwrap();
+    d
+}
+
+fn run_relay(dir: &Path, extra: &[&str]) -> Output {
+    let mut args = vec!["relay", "--no-wg-check"];
+    args.extend_from_slice(extra);
+    Command::new(env!("CARGO_BIN_EXE_surgechain"))
+        .args(&args)
+        .arg("--state-dir")
+        .arg(dir)
+        .arg("--api-proxy")
+        .arg(dead_proxy())
+        .env("HOME", dir.parent().unwrap())
+        .env("SURGECHAIN_ALLOW_ROOT", "1")
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn surgechain")
+}
+
+fn text(o: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
+}
+
+#[test]
+fn a_bare_relay_rotates_to_another_server_in_the_same_location() {
+    let d = rotation_dir(FIXTURE);
+    let out = run_relay(d.path(), &[]);
+    let t = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{t}");
+    assert!(t.contains("cached relay list"), "{t}");
+    let s = state::load(d.path()).unwrap();
+    assert_eq!(s.relay.hostname, "no-osl-wg-002");
+    assert_eq!(s.relay.location, "no-osl");
+    assert_eq!(s.relay.ipv4, "192.0.2.11");
+    // Rotating again returns to 001: the location has exactly two servers.
+    let out = run_relay(d.path(), &[]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert_eq!(
+        state::load(d.path()).unwrap().relay.hostname,
+        "no-osl-wg-001"
+    );
+}
+
+#[test]
+fn an_explicit_hostname_wins_even_when_it_is_the_current_server() {
+    let d = rotation_dir(FIXTURE);
+    let out = run_relay(d.path(), &["--mullvad-location", "no-osl-wg-001"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert_eq!(
+        state::load(d.path()).unwrap().relay.hostname,
+        "no-osl-wg-001"
+    );
+}
+
+#[test]
+fn mullvad_location_changes_the_country() {
+    let d = rotation_dir(FIXTURE);
+    let out = run_relay(d.path(), &["--mullvad-location", "Sweden/Gothenburg"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let s = state::load(d.path()).unwrap();
+    assert_eq!(s.relay.hostname, "se-got-wg-001");
+    assert_eq!(s.relay.location, "se-got");
+}
+
+#[test]
+fn a_single_relay_location_rotates_within_the_country() {
+    let berg = FIXTURE
+        .replace(
+            "\"hostname\": \"no-osl-wg-001\"",
+            "\"hostname\": \"no-bgo-wg-001\"",
+        )
+        .replace("\"location\": \"no-osl\"", "\"location\": \"no-bgo\"");
+    let d = rotation_dir(&berg);
+    let out = run_relay(d.path(), &[]);
+    let t = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{t}");
+    assert!(t.contains("only active relay in no-bgo"), "{t}");
+    let s = state::load(d.path()).unwrap();
+    assert!(s.relay.hostname.starts_with("no-osl-wg-"), "{t}");
+}
+
+#[test]
+fn without_a_cache_the_api_error_is_kept_and_state_untouched() {
+    let d = fixture_dir(); // state.json only, no relays.json
+    let out = run_relay(d.path(), &[]);
+    let t = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{t}");
+    assert!(t.contains("app/v1/relays"), "{t}");
+    assert_eq!(
+        state::load(d.path()).unwrap().relay.hostname,
+        "no-osl-wg-001"
+    );
+}

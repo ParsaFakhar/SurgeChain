@@ -530,6 +530,89 @@ mod tests {
         assert_eq!(weighted_index(&[7], &mut FixedRng(u64::MAX)), 0);
     }
 
+    // ── Slice 44: rotation avoids the current server ────────────────────────
+
+    fn avoid(want: Option<&str>, avoid: Option<&str>, seed: u64) -> Relay {
+        pick_relay_avoiding(&fixture(), want, &mut TestRng(seed), avoid).unwrap()
+    }
+
+    #[test]
+    fn rotation_picks_another_server_in_the_same_location() {
+        // no-osl has 001 (weight 100) and 002 (weight 1): avoiding either
+        // one must ALWAYS land on the other, weights notwithstanding.
+        for seed in 1..=30u64 {
+            let r = avoid(Some("no-osl"), Some("no-osl-wg-001"), seed);
+            assert_eq!(r.hostname, "no-osl-wg-002");
+            let r = avoid(Some("Norway/Oslo"), Some("no-osl-wg-002"), seed);
+            assert_eq!(r.hostname, "no-osl-wg-001");
+        }
+    }
+
+    #[test]
+    fn avoidance_is_case_insensitive_and_trims() {
+        for seed in 1..=10u64 {
+            let r = avoid(Some("no-osl"), Some(" NO-OSL-WG-001 "), seed);
+            assert_eq!(r.hostname, "no-osl-wg-002");
+        }
+    }
+
+    #[test]
+    fn an_explicit_hostname_wins_over_avoidance() {
+        // The user asked for exactly the server in use: honor it.
+        for seed in 1..=10u64 {
+            let r = avoid(Some("no-osl-wg-001"), Some("no-osl-wg-001"), seed);
+            assert_eq!(r.hostname, "no-osl-wg-001");
+        }
+    }
+
+    #[test]
+    fn single_relay_location_widens_to_the_same_country() {
+        // no-bgo has only no-bgo-wg-001: rotation must stay in Norway.
+        for seed in 1..=30u64 {
+            let r = avoid(Some("no-bgo"), Some("no-bgo-wg-001"), seed);
+            assert!(r.location.starts_with("no-"), "{}", r.hostname);
+            assert_ne!(r.hostname, "no-bgo-wg-001");
+        }
+    }
+
+    #[test]
+    fn single_relay_country_keeps_the_current_server() {
+        let mut data = fixture();
+        for r in &mut data.wireguard.relays {
+            if r.location.starts_with("no-") && r.hostname != "no-bgo-wg-001" {
+                r.active = false;
+            }
+        }
+        for seed in 1..=10u64 {
+            let r =
+                pick_relay_avoiding(&data, Some("no-bgo"), &mut TestRng(seed), Some("no-bgo-wg-001"))
+                    .unwrap();
+            assert_eq!(r.hostname, "no-bgo-wg-001");
+        }
+    }
+
+    #[test]
+    fn the_any_pool_avoids_the_current_server_too() {
+        for seed in 1..=60u64 {
+            let r = avoid(None, Some("no-osl-wg-001"), seed);
+            assert_ne!(r.hostname, "no-osl-wg-001");
+            assert!(r.active);
+        }
+    }
+
+    #[test]
+    fn no_avoidance_matches_pick_relay_exactly() {
+        for seed in 1..=20u64 {
+            for want in [None, Some("no-osl"), Some("Norway/Oslo"), Some("no-osl-wg-002")] {
+                let a = pick_relay(&fixture(), want, &mut TestRng(seed)).unwrap();
+                let b = avoid(want, None, seed);
+                let c = avoid(want, Some("   "), seed);
+                assert_eq!(a.hostname, b.hostname);
+                assert_eq!(a.hostname, c.hostname);
+            }
+        }
+    }
+
     const CACHE_JSON: &str = r#"{"wireguard":{"relays":[{"hostname":"no-osl-wg-001",
         "location":"no-osl","active":true,"ipv4_addr_in":"192.0.2.10","public_key":"k"}]},
         "locations":{"no-osl":{"country":"Norway","city":"Oslo"}},"future_field":1}"#;
