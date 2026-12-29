@@ -16,11 +16,13 @@
 //! Mullvad exit, so a source-IP association check at the gateway holds.
 //! With Surge down this is the labeled bootstrap dial (direct).
 //!
-//! Whoami mechanisms (SOURCES run 35): TXT `whoami.ds.akahelp.net` answered
-//! by any recursive resolver carries single character-strings `ip<addr>` /
-//! `ns<resolver>` / `ecs<subnet>`; the `ip` string is the source IP of the
-//! query. Fallback: A `myip.opendns.com` sent to 208.67.222.222, which
-//! OpenDNS answers with the client's IP.
+//! Whoami mechanisms (SOURCES run 36): TXT `whoami.ds.akahelp.net` answered
+//! by any recursive resolver carries the pairs `ip`/`<addr>`, `ns`/
+//! `<resolver>`, `ecs`/`<subnet>` as SEPARATE character-strings on the wire
+//! (DoH JSON concatenates each pair into one string like `ip<addr>`); the
+//! address after `ip` is the source IP of the query. Fallback: A
+//! `myip.opendns.com` sent to 208.67.222.222, which OpenDNS answers with
+//! the client's IP.
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
@@ -449,9 +451,11 @@ fn dns_query(name: &str, qtype: u16, id: u16) -> Vec<u8> {
     dns
 }
 
-/// Extract the client IP from a whoami answer: an A record (OpenDNS) or the
-/// `ip<addr>` character-string of a TXT record (Akamai). Bounds-checked;
-/// the id and the QR bit must match a response to OUR query.
+/// Extract the client IP from a whoami answer: an A record (OpenDNS) or a
+/// TXT record (Akamai). The TXT wire format is the character-string `ip`
+/// FOLLOWED BY the address as the next string (live-confirmed run 36);
+/// the concatenated `ip<addr>` form (what DoH JSON shows) is accepted too.
+/// Bounds-checked; the id and the QR bit must match a response to OUR query.
 fn dns_answer_ip(dns: &[u8], expect_id: u16) -> Option<String> {
     if dns.len() < 12 || dns[..2] != expect_id.to_be_bytes() || dns[2] & 0x80 == 0 {
         return None;
@@ -463,6 +467,7 @@ fn dns_answer_ip(dns: &[u8], expect_id: u16) -> Option<String> {
         i = skip_name(dns, i)?;
         i += 4; // QTYPE + QCLASS
     }
+    let mut ip_next = false;
     for _ in 0..ancount {
         i = skip_name(dns, i)?;
         if i + 10 > dns.len() {
@@ -487,7 +492,18 @@ fn dns_answer_ip(dns: &[u8], expect_id: u16) -> Option<String> {
                     break;
                 }
                 let text = &rdata[j..j + len];
-                if let Some(rest) = text.strip_prefix(b"ip") {
+                if ip_next {
+                    ip_next = false;
+                    if let Some(ip) = std::str::from_utf8(text)
+                        .ok()
+                        .and_then(|t| t.trim().parse::<Ipv4Addr>().ok())
+                    {
+                        return Some(ip.to_string());
+                    }
+                }
+                if text == b"ip" {
+                    ip_next = true;
+                } else if let Some(rest) = text.strip_prefix(b"ip") {
                     let rest = rest.strip_prefix(b" ").unwrap_or(rest);
                     if let Ok(text) = std::str::from_utf8(rest) {
                         if let Ok(ip) = text.trim().parse::<Ipv4Addr>() {
@@ -573,7 +589,7 @@ mod tests {
 
     #[test]
     fn parses_akamai_txt_ip_string_in_any_order() {
-        // Live-confirmed format: single strings, NO space after "ip".
+        // Concatenated form (what DoH JSON shows): one string, no space.
         let rdata = txt_strings(&[b"ns8.8.8.8", b"ip203.0.113.9", b"ecs203.0.113.0/24/24"]);
         let d = response(7, 16, &rdata);
         assert_eq!(dns_answer_ip(&d, 7).as_deref(), Some("203.0.113.9"));
@@ -581,6 +597,35 @@ mod tests {
         let rdata = txt_strings(&[b"ip 203.0.113.9"]);
         let d = response(7, 16, &rdata);
         assert_eq!(dns_answer_ip(&d, 7).as_deref(), Some("203.0.113.9"));
+    }
+
+    #[test]
+    fn parses_wire_format_split_ip_strings() {
+        // Live-confirmed UDP rdata (run 36): "ip" and the address are
+        // SEPARATE character-strings, in pairs ecs/ns/ip in any order.
+        let rdata = txt_strings(&[
+            b"ecs",
+            b"203.0.113.0/24/24",
+            b"ip",
+            b"203.0.113.9",
+            b"ns",
+            b"8.8.8.8",
+        ]);
+        let d = response(7, 16, &rdata);
+        assert_eq!(dns_answer_ip(&d, 7).as_deref(), Some("203.0.113.9"));
+        let pair = txt_strings(&[b"ip", b"203.0.113.9"]);
+        let d = response(7, 16, &pair);
+        assert_eq!(dns_answer_ip(&d, 7).as_deref(), Some("203.0.113.9"));
+    }
+
+    #[test]
+    fn split_ip_marker_with_garbage_next_string_is_ignored() {
+        let d = response(
+            7,
+            16,
+            &txt_strings(&[b"ip", b"not-an-ip", b"ns", b"8.8.8.8"]),
+        );
+        assert!(dns_answer_ip(&d, 7).is_none());
     }
 
     #[test]
