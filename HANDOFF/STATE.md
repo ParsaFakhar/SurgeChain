@@ -390,12 +390,13 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     (keep block-quic, rotate relay, reduce parallel load, --dns-fallback
     trade-off), 12b app ON/OFF/values table incl. the DNS section, 12c
     hotspot immunity (socks5h + tunnel DNS + relay-by-IP).
-47. TODO — final write-up (last slice): RUNBOOK (slice-45 routing +
-    bootstrap exception) + TEST_PLAN (new step L: live routed check,
-    Auth-final, fallback labels, profile-corruption recovery rehearsal)
-    + CHANGELOG runs 26–32 + SOURCES rows + FINAL.md + STATE; exact
-    commands in the chat reply. NO binary deliverable (user builds on
-    macOS).
+47. IN PROGRESS (run 32; files: RUNBOOK.md, HANDOFF/TEST_PLAN.md,
+    CHANGELOG.md, HANDOFF/SOURCES.md, HANDOFF/FINAL.md, HANDOFF/STATE.md)
+    — final write-up (last slice): RUNBOOK (slice-45 routing + bootstrap
+    exception) + TEST_PLAN (new step L: live routed check, Auth-final,
+    fallback labels, profile-corruption recovery rehearsal) + CHANGELOG
+    runs 26–32 + SOURCES rows + FINAL.md + STATE; exact commands in the
+    chat reply. NO binary deliverable (user builds on macOS).
 
 ## NEXT ACTION
 
