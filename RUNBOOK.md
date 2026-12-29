@@ -288,7 +288,7 @@ A root-owned *directory* can't be deleted by its owner — `doctor` prints
 ## 8. Day-to-day
 
 ```bash
-surgechain verify                    # 3 checks: handshake, DNS, NodeMaven
+surgechain verify                    # 4 checks: handshake, DNS, NodeMaven, UDP relay
 surgechain rotate                    # new NodeMaven session → new residential IP
 surgechain relay --mullvad-location 'Sweden/Gothenburg'
 surgechain service status            # is the shim alive?
@@ -484,7 +484,7 @@ The data plane always did (Surge's `underlying-proxy=Mullvad`); the
 tool's OWN probes were the exception. Now, whenever Surge's listener
 answers on `127.0.0.1:6152`:
 
-- the NodeMaven credential check (`setup` preflight, `verify [3/3]`,
+- the NodeMaven credential check (`setup` preflight, `verify [3/4]`,
   `rotate` post-check, `config init`) rides a local CONNECT forwarder
   through Surge, so the SOCKS5 conversation exits via Mullvad exactly
   like the data plane. The log says
@@ -577,14 +577,14 @@ Then, in this order:
    `"mullvad_exit_ip": true`.​ No JSON means "not connected yet" - do not run
    `setup` in that state,︊ it can only fail.​
 3. `surgechain setup --no-wg-check` (the app's tunnel is in the probe's way).⁬
-4. Quit the app,⁫ then `surgechain verify` **before** touching Surge: `[1/3]`
-   handshake over TCP 443 proves the shim and the relay,‭ `[2/3]` proves DNS
-   through the tunnel,⁢ `[3/3]` proves NodeMaven. A loaded LaunchAgent isn't a
+4. Quit the app,⁫ then `surgechain verify` **before** touching Surge: `[1/4]`
+   handshake over TCP 443 proves the shim and the relay,‭ `[2/4]` proves DNS
+   through the tunnel,⁢ `[3/4]` proves NodeMaven, `[4/4]` proves the UDP relay (the WebRTC path). A loaded LaunchAgent isn't a
    running shim - `service status` now prints the `lsof` line that settles it.‭
 5. Only then activate the profile in Surge.‬
 5. Day to day, while the chain is up, the API and the NodeMaven check
    ride Surge **automatically** (direct → Surge → NodeMaven-bootstrap);
-   no `--api-proxy` flag is needed. `verify`'s `[3/3]` line says
+   no `--api-proxy` flag is needed. `verify`'s `[3/4]` line says
    "through Mullvad when Surge is up" and prints the route it took.
 
 ### 11c. "The API is unreachable" is usually three different things
@@ -635,7 +635,7 @@ launchd runs the absolute path recorded in the plist, and `cargo build` writes
 to `target/release`. Those are two different files. Up to 2.1.4 a rebuild
 changed nothing the agent would ever execute, and `service restart` politely
 restarted the *old* binary — the failure then looks like a network fault (a
-refused `[1/3]`, a dead handshake), because a stale shim is still a listening
+refused `[1/4]`, a dead handshake), because a stale shim is still a listening
 shim.
 
 From 2.2.0:
@@ -830,13 +830,17 @@ What helps, in order:
 | HTTP listener port | **6152** (default) | surgechain probes `127.0.0.1:6152` for every Surge route; a custom port silently disables them. |
 | Profile type | local file, **not Managed** | Managed (remote-updated) profiles refuse local edits; surgechain writes a local file, so keep it that way. |
 | DNS ▸ `dns-server` | `10.64.0.1` (managed) | In-tunnel resolver, no ISP leak. `10.64.0.1, system` only via opt-in `--dns-fallback` (§11g). |
-| DNS ▸ `encrypted-dns-server` | leave **unset** (recommended) | If you set one, ALSO set `encrypted-dns-follow-outbound-mode = true`: by default DoH goes DIRECT (bypasses rules) and dies on a filtered network. With encrypted DNS set, traditional servers only do connectivity tests + bootstrap. |
-| DNS ▸ `hijack-dns` | leave unset | Only needed for hardcoded-DNS devices/apps; Chrome uses the system resolver, which the VIF already hijacks. |
+| DNS ▸ `encrypted-dns-server` | `https://8.8.8.8/dns-query` (managed, leak guard) | Rendered WITH `encrypted-dns-follow-outbound-mode = true` so DoH rides the rules → the UK exit instead of DIRECT (§12d). `--no-leak-guard` removes it. If you add your own server, keep follow-outbound-mode true. |
+| DNS ▸ `hijack-dns` | `*:53` (managed, leak guard) | Hardcoded resolvers (8.8.8.8 etc.) get fake-IP answers and ride the chain instead of leaking direct (§12d). `--no-leak-guard` removes it. |
 | DNS ▸ `allow-dns-svcb` | **false** (default) | Type-65 HTTPS answers carry IP hints that would bypass Surge's fake-IP domain mapping. |
 | `ipv6` | `false` (managed) | Avoids AAAA stalls on v6-broken/hotspot networks. |
+| `ipv6-vif` | `auto` (managed, leak guard) | Raw IPv6 is captured into the VIF instead of bypassing it (§12d). |
+| `udp-policy-not-supported-behaviour` | `REJECT` (managed, leak guard) | UDP with no UDP-capable policy is rejected, never sent DIRECT (§12d). |
+| `icmp-forwarding` | `false` (managed, leak guard) | No direct-ICMP leak (§12d). |
+| `[Host]` gate pin | `gate.nodemaven.com` = pinned A records (managed) | Resolved at setup via trusted DoH; required so encrypted DNS whose proxy server is a domain does not fall back to DIRECT (§12d). |
 | QUIC (`block-quic`) | `adaptive` on NodeMaven (managed) | §12a — never allow QUIC over this TCP-based chain. |
 | `vif-lockdown` (Mac 6.13+, beta) | optional **ON** | Blocks the quit/crash/update leak gap (traffic dies instead of going out directly). Needs Surge Helper; turn on "Automatically relaunch Surge after crash"; menu-bar **Release** unblocks in a pinch. |
-| MITM | **OFF** | Not needed for this chain; breaks certificate-pinned apps. |
+| MITM | **OFF** | Not needed for this chain; breaks certificate-pinned apps AND replaces Chrome's TLS fingerprint with Surge's on MITM hostnames (§13c). |
 | `skip-proxy` | defaults | It is the system "Bypass Proxy" list / a takeover-mode switch (proxy → VIF), NOT "no proxy" (kb FAQ). |
 | `loglevel` | set in Diagnostic Settings | Removed from profiles in Mac 6.13 — More ▸ Settings ▸ Diagnostic Settings. |
 | Poor-network notification | optional OFF | If §12a is understood and the noise is unwanted; the underlying stall is still real. |
@@ -856,6 +860,56 @@ DNS rides the tunnel (`10.64.0.1`), and the shim dials the relay **by IP**
 over TCP 443. Only DIRECT dials are casualties — the bootstrap `setup`
 preflight and doctor's direct route — and `doctor --network` labels them
 (POISONED DNS verdict, §10e).
+
+### 12d. The leak guard (slice 50): DNS + WebRTC through the SAME residential exit
+
+The run-33 field demand: DNS-leak and WebRTC-leak sites must show the UK
+residential exit, not the real country (Norway via Mullvad, sometimes the
+real IP, sometimes USA, sometimes a different UK IP) — WITHOUT disabling
+WebRTC or hardening the browser. Diagnosis (SOURCES run 33, labelled):
+`dns-server = 10.64.0.1` is Mullvad's in-tunnel resolver, so dnsleaktest-
+style sites see the RESOLVER's egress = the Mullvad relay (Norway);
+WebRTC STUN UDP that misses the NodeMaven rule ends at `FINAL,Mullvad`
+(Norway) or goes DIRECT (real IP); browser Secure DNS adds a second
+resolver whose anycast egress is often geo-located USA; a "different UK
+IP" is NodeMaven's sticky substitution (expected provider behavior).
+
+What the managed profile now renders (default ON):
+
+* `[General]` `udp-policy-not-supported-behaviour = REJECT` (never
+  DIRECT), `hijack-dns = *:53` (hardcoded resolvers ride the chain),
+  `encrypted-dns-server = https://8.8.8.8/dns-query` +
+  `encrypted-dns-follow-outbound-mode = true` (DoH rides the rules → the
+  UK exit; IP-literal URL = no bootstrap hostname), `icmp-forwarding =
+  false`, `ipv6-vif = auto` (capture raw v6 instead of bypassing the VIF).
+  `dns-server` stays `10.64.0.1` (now only connectivity-test/bootstrap),
+  `ipv6` stays `false`.
+* `[Rule]` `PROTOCOL,DOH,<NodeMaven>` before `FINAL` — DoH is routed to
+  the residential exit explicitly.
+* `[Host]` `gate.nodemaven.com = <A records>` pinned at setup via the
+  tool's trusted DoH view (Surge → NodeMaven socks5h → direct). REQUIRED:
+  Surge falls back to DIRECT for encrypted DNS whose proxy policy server
+  is a domain (loop guard). Reserved answers are rejected; unresolvable =
+  omit + warn. Persisted as `nodemaven.host_ips`; rotate/relay keep it.
+
+Opt-out: `setup --no-leak-guard` (persisted in state.json AND config;
+`config init --leak-guard / --no-leak-guard`), restores the pre-slice-50
+rendering for hostile-network debugging. A dry run stays offline (no pin)
+and says so.
+
+The OTHER half is the NodeMaven dashboard: **Residential & Mobile →
+Proxy Setup → Authentication → Residential card → Protocol SOCKS5 →
+"Enable UDP support"** — OFF by default, and the tool cannot toggle it.
+With it ON, `udp-relay=true` carries WebRTC STUN UDP through the
+residential exit → srflx = the UK IP. `verify` **[4/4]** proves it live
+(SOCKS5 UDP ASSOCIATE + DNS whoami, compared with the TCP exit;
+`--no-udp-check` skips it on UDP-hostile networks).
+
+Residual honesty: DoH via the UK exit makes the resolver SEE a UK client;
+Google/Cloudflare anycast egress geo-location is PROBABLE UK, not
+guaranteed. Browser Secure DNS, if left ON, also rides NodeMaven (the
+PROCESS-NAME rule), so its resolver sees a UK client too. WebRTC stays
+fully ON — nothing is blocked or hardened; the traffic is ROUTED.
 
 ## 13. Fingerprint tests (ips.al/tls): why a Mac shows "Linux/Android" — and what can actually change
 
