@@ -28,6 +28,9 @@ enum Mode {
     SilentUdp,
     /// ASSOCIATE accepted with BND port 0 (no usable endpoint).
     BadBnd,
+    /// ASSOCIATE accepted with BND.ADDR 0.0.0.0 ("same host as the TCP
+    /// connection") — the caller must know the real gateway address.
+    UnspecifiedBnd,
     /// The relay ignores TXT queries; only the OpenDNS A fallback answers.
     TxtSilent,
 }
@@ -185,6 +188,11 @@ fn tcp_conn(mut s: TcpStream, mode: Mode, udp: SocketAddr, stop: Arc<AtomicBool>
     let reply: Vec<u8> = match mode {
         Mode::Refused => vec![5, 7, 0, 1, 0, 0, 0, 0, 0, 0],
         Mode::BadBnd => vec![5, 0, 0, 1, 0, 0, 0, 0, 0, 0],
+        Mode::UnspecifiedBnd => {
+            let mut r = vec![5, 0, 0, 1, 0, 0, 0, 0];
+            r.extend_from_slice(&udp.port().to_be_bytes());
+            r
+        }
         _ => {
             let IpAddr::V4(v4) = udp.ip() else {
                 return;
@@ -275,7 +283,7 @@ fn craft_response(packet: &[u8], mode: Mode) -> Option<Vec<u8>> {
 }
 
 fn run(g: &Gateway, timeout: Duration) -> UdpResult {
-    udp::check("u", "p", "127.0.0.1", g.tcp.port(), &[], timeout)
+    udp::check("u", "p", "127.0.0.1", g.tcp.port(), &[], &[], timeout)
 }
 
 #[test]
@@ -312,6 +320,7 @@ fn wrong_password_is_auth_not_network() {
         "wrong",
         "127.0.0.1",
         g.tcp.port(),
+        &[],
         &[],
         Duration::from_secs(3),
     );
@@ -367,10 +376,46 @@ fn pinned_ips_bypass_the_local_resolver() {
         "nonexistent.invalid",
         g.tcp.port(),
         &["127.0.0.1".to_string()],
+        &[],
         Duration::from_secs(3),
     );
     assert!(r.ok, "{:?}", r.detail);
     assert_eq!(r.exit_ip.as_deref(), Some(EXIT));
+}
+
+#[test]
+fn unspecified_bnd_is_repinned_to_the_gateway_ips() {
+    let g = spawn(Mode::UnspecifiedBnd);
+    // Simulates the routed path: the TCP peer is the local forwarder, so
+    // the 0.0.0.0 BND must be re-pinned to the real gateway address.
+    let r = udp::check(
+        "u",
+        "p",
+        "127.0.0.1",
+        g.tcp.port(),
+        &[],
+        &["127.0.0.1".to_string()],
+        Duration::from_secs(3),
+    );
+    assert!(r.ok, "{:?}", r.detail);
+    assert_eq!(r.exit_ip.as_deref(), Some(EXIT));
+}
+
+#[test]
+fn unspecified_bnd_without_a_pin_through_a_local_peer_is_other() {
+    let g = spawn(Mode::UnspecifiedBnd);
+    let r = udp::check(
+        "u",
+        "p",
+        "127.0.0.1",
+        g.tcp.port(),
+        &[],
+        &[],
+        Duration::from_secs(3),
+    );
+    assert!(!r.ok);
+    assert_eq!(r.kind, UdpKind::Other);
+    assert!(r.detail.unwrap().contains("[Host] pin"));
 }
 
 #[test]
@@ -383,6 +428,7 @@ fn dead_port_is_network() {
         "p",
         "127.0.0.1",
         addr.port(),
+        &[],
         &[],
         Duration::from_secs(1),
     );
