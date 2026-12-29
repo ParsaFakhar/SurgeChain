@@ -5,6 +5,75 @@ refer to `HANDOFF/AUDIT.md`.︌︌ Items are labelled **bugfix** (demonstrable d
 in the Python code),︌︌ **improvement** (no demonstrable bug),‬‬ or **semantic
 change** (behaviour deliberately different,︋︋ per the task's requirements).‬‬
 
+## Run 33–36 — leak guard (DNS + WebRTC through the UK exit), UDP-relay verify [4/4], TLS/TCP fingerprint research (`2.3.0`)
+
+Run 32 closed with PROJECT COMPLETE (slice 47). The user's 2026-12-29
+LAST_RUN notes reopened it with two demands: (1) DNS-leak and WebRTC-leak
+sites must show the UK residential exit — NOT Norway, the real IP, USA, or
+a different UK IP — WITHOUT disabling WebRTC or hardening the browser;
+(2) ips.al/tls reports "linux/android" on the macOS device — can the
+fingerprint be made macOS? → slices 49–53. Crate version unchanged
+(`2.3.0`). Tests 341 → 377.
+
+- **research (slice 49, run 33):** leak-path diagnosis, 12 SOURCES rows,
+  every mechanism labelled confirmed/probable/unverified. Confirmed:
+  `dns-server = 10.64.0.1` egresses at the MULLVAD relay (Norway) —
+  dnsleaktest-style sites show the RESOLVER's egress; NodeMaven sticky
+  substitution explains "a different UK IP"; NodeMaven residential UDP is
+  OFF by default (dashboard toggle); Surge DoH goes DIRECT unless
+  `encrypted-dns-follow-outbound-mode=true` and needs a [Host] pin when
+  the proxy server is a domain. Probable: browser Secure DNS = the "USA"
+  resolver; Enhanced-Mode-off / ipv6-vif-off = the real-IP paths.
+- **improvement (slice 50, runs 34–35):** the leak-guard profile rendering
+  (default ON, `--no-leak-guard` persisted opt-out in state AND config):
+  [General] `udp-policy-not-supported-behaviour=REJECT`, `hijack-dns=*:53`,
+  `encrypted-dns-server=https://8.8.8.8/dns-query` +
+  `encrypted-dns-follow-outbound-mode=true`, `icmp-forwarding=false`,
+  `ipv6-vif=auto`; [Rule] `PROTOCOL,DOH,<NodeMaven>` before FINAL; [Host]
+  `gate.nodemaven.com` pin resolved at setup via trusted DoH (reserved
+  answers rejected; persisted `host_ips`; rotate/relay keep it). WebRTC
+  stays fully ON — the traffic is ROUTED through the residential exit,
+  nothing is blocked or hardened. +13 tests (354).
+- **improvement (slice 51, runs 35–36):** `verify` **[4/4] UDP-relay
+  check** — `src/net/udp.rs`: SOCKS5 UDP ASSOCIATE (RFC1929 auth, rep-code
+  mapping) + DNS whoami (TXT `whoami.ds.akahelp.net` @8.8.8.8, fallback A
+  `myip.opendns.com` @208.67.222.222) reveals the UDP exit IP = the WebRTC
+  srflx candidate. The TCP control rides the ConnectForwarder when Surge
+  is up (bootstrap direct otherwise, pinned `host_ips` preferred); UDP-vs-
+  TCP exit compare + ipinfo geo on mismatch (a non-UK UDP exit FAILS
+  verify); dashboard-toggle guidance on refusal; `--no-udp-check`; labels
+  renumbered /4. +19 tests in the run-35 wip (373).
+- **bugfix (slice 51, run-36 audit):** two bugs in the run-35 wip code,
+  found by review + live measurement before the done commit: (1) the TXT
+  whoami parser missed the WIRE format — the pairs are SEPARATE
+  character-strings ("ip" then "<addr>"); run-35's DoH-JSON check had seen
+  the CONCATENATED form (Google's JSON merges strings), and the OpenDNS A
+  fallback would have silently masked the miss in the field. Hexdump from
+  8.8.8.8/1.1.1.1/208.67.222.222 confirmed the split; both forms now parse.
+  (2) a 0.0.0.0 BND.ADDR ("same host as the TCP connection") through the
+  ConnectForwarder was substituted with the forwarder's 127.0.0.1, not the
+  gateway — datagrams would go nowhere and surface as a misleading
+  NoAnswer. `check()` now re-pins the relay to the gateway's `host_ips`;
+  no pin + loopback peer = an actionable Other naming the [Host] pin.
+  +4 tests (377).
+- **research (slice 52, run 36):** ips.al/tls's "linux/android" is the
+  **JA4T TCP OS guess** (the residential exit peer's SYN fingerprint), NOT
+  a TLS verdict — the site's own docs and FoxIO confirm a proxy's TCP
+  fingerprint replaces the client's. The TLS ClientHello passes
+  end-to-end unchanged (SOCKS5/WG/shim carry bytes; Chrome's hello is
+  near-identical across OSes) → the "Chromium" guess is correct; keep MITM
+  OFF (Surge re-originates TLS only for [MITM] hostnames). The RTT-gap
+  check flags any multi-hop chain regardless of OS. No macOS-TCP lever
+  exists with a residential SOCKS5 exit (NodeMaven has no OS targeting);
+  UA spoofing refused per the task's no-hardening constraint. RUNBOOK §13
+  + 4 SOURCES rows; no code change.
+- **docs (slice 53, run 36):** RUNBOOK §12b rows refreshed for the leak
+  guard + new §12d + verify labels /4; TEST_PLAN run-36 header + step M;
+  this section; FINAL.md rewritten for runs 33–36.
+
+Security note unchanged: credentials in PUBLIC history (35ca652) still
+look real; rotation + history purge remain USER actions.
+
 ## Run 26–32 — relay/profile atomicity + recovery, saved-account API fallback, server rotation, NodeMaven only through Mullvad, Surge settings checklist (`2.3.0`)
 
 Run 26 closed the run-20–25 round (slice 40 write-up, PROJECT COMPLETE).
