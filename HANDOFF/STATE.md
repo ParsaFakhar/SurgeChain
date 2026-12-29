@@ -27,8 +27,10 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
   [Rule] PROCESS-NAME Chrome → NodeMaven-GB, FINAL,Mullvad (non-Chrome
   apps + any UDP the SOCKS5 path drops egress at Mullvad). Mechanisms
   to be confirmed by slice-49 research before any code change.
-- Baseline checks on the unchecked tree: pending (slice 48; toolchain
-  installing in this fresh sandbox).
+- Baseline checks on the unchecked tree CONFIRMED (slice 48, fresh
+  sandbox, stable 1.101.0, cc + pgrep present, 8 GB / 4 cores): build OK,
+  341 tests / 0 failed, clippy -D warnings exit 0, fmt clean — BEFORE any
+  code change. Nothing to repair.
 
 ## Session-start audit (run 32, confirmed from git + checks)
 
@@ -429,9 +431,9 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     changed since slice 45. NO binary deliverable (user builds on
     macOS); exact commands in the chat reply. PROJECT COMPLETE.
 
-48. IN PROGRESS (run 33) — session-start audit above + baseline checks on
-    the unchecked tree (build, tests, clippy -D warnings, fmt). No code
-    changes. Files: HANDOFF/STATE.md.
+48. DONE (run 33) — session-start audit above + baseline checks on the
+    unchecked tree: build OK, 341/0, clippy -D warnings clean, fmt clean
+    (stable 1.101.0). No code changes. Files: HANDOFF/STATE.md.
 49. TODO (run 33) — research the leak paths BEFORE changing code: how
     Surge routes UDP (SOCKS5 udp-relay + UDP ASSOCIATE through
     underlying-proxy WireGuard), whether NodeMaven supports UDP at all,
@@ -460,11 +462,15 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 48: run the baseline checks (build, cargo test, clippy -D warnings,
-fmt --check) on the unchecked tree, record results in STATE, commit
-"done: slice 48". Then slice 49 (leak-path research). Outstanding USER
-actions from run 32 remain: macOS build + TEST_PLAN A–L, RUNBOOK §12b
-checklist, credential rotation + history purge (35ca652).
+Slice 49: record the leak-path research in SOURCES.md + a written
+diagnosis (mechanisms for Norway / USA / real IP / different UK IP, each
+labelled confirmed/probable/unverified) and the fix design that keeps
+WebRTC ON. Research already gathered this run (Surge udp/socks5/general/
+encrypted-dns manual pages, NodeMaven UDP + sticky-session docs); remaining:
+what dnsleaktest-style sites measure + WebRTC candidate behavior under a
+VIF, then write the rows + diagnosis. Outstanding USER actions from run 32
+remain: macOS build + TEST_PLAN A–L, RUNBOOK §12b checklist, credential
+rotation + history purge (35ca652).
 
 ## How to check (fresh sandbox)
 
@@ -474,6 +480,9 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
+Run 33: fresh sandbox — toolchain installed via rustup (stable 1.101.0);
+cc + pgrep present; 8 GB RAM / 4 cores; baseline green on the unchecked
+tree (build OK, 341/0, clippy/fmt clean) BEFORE any change.
 Run 32: fresh sandbox — toolchain installed via rustup (stable 1.101.0);
 cc + pgrep present; baseline green on the unchecked tree (build OK,
 341/0, clippy/fmt clean) BEFORE any change; LAST_RUN's 341/0 claim
