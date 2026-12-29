@@ -446,7 +446,7 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     pin); 10.64.0.1 egresses at the Mullvad relay (Norway); sticky-peer
     substitution explains "different UK IP"; browser DoH is the probable
     "USA". Files: HANDOFF/SOURCES.md, HANDOFF/STATE.md.
-50. TODO (run 33) — implement the slice-49 fix design (a)–(e): managed
+50. IN PROGRESS (run 33) — implement the slice-49 fix design (a)–(e): managed
     [General] leak-guard keys, PROTOCOL,DOH rule, [Host] gate pin at
     render time, --no-leak-guard opt-out persisted in state/config.
     Files: src/surge/mod.rs, src/state.rs, src/config.rs, src/cli.rs,
