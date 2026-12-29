@@ -2200,7 +2200,9 @@ pub fn nm_check_routed_with_target(
 /// ON, so both halves share the Mullvad exit and a source-IP association
 /// check at the gateway holds. A definitive gateway answer (Ok/Refused/Auth)
 /// is final; a transport failure falls back to the labeled bootstrap dial,
-/// which prefers the pinned [Host] IPs over the local resolver.
+/// which prefers the pinned [Host] IPs over the local resolver. A 0.0.0.0
+/// BND reply ("same host as the TCP connection") is re-pinned to the [Host]
+/// IPs: through the forwarder the TCP peer is 127.0.0.1, not the gateway.
 fn udp_check_routed(nm: &state::NodeMavenState, timeout: Duration) -> crate::net::udp::UdpResult {
     use crate::net::udp::{self, UdpKind};
     if let Some(upstream) = surge_listener() {
@@ -2216,6 +2218,7 @@ fn udp_check_routed(nm: &state::NodeMavenState, timeout: Duration) -> crate::net
                     "127.0.0.1",
                     fwd.port(),
                     &[],
+                    &nm.host_ips,
                     timeout,
                 );
                 match res.kind {
@@ -2237,6 +2240,7 @@ fn udp_check_routed(nm: &state::NodeMavenState, timeout: Duration) -> crate::net
         &nm.password,
         &nm.host,
         nm.port,
+        &nm.host_ips,
         &nm.host_ips,
         timeout,
     )

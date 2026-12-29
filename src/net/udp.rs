@@ -109,13 +109,19 @@ impl UdpResult {
 /// whoami through the returned relay endpoint. `host`/`port` is the SOCKS5
 /// server to dial (127.0.0.1:forwarder when routed through Surge);
 /// `host_ips` are pinned A records tried FIRST on a direct dial (a poisoned
-/// local resolver cannot lie about them). `timeout` bounds the whole probe.
+/// local resolver cannot lie about them). `gateway_ips` are the REAL
+/// gateway's pinned A records: when the ASSOCIATE reply says BND.ADDR
+/// 0.0.0.0 ("same host as the TCP connection") and the control connection
+/// runs through the local forwarder, the TCP peer is 127.0.0.1, not the
+/// gateway — the relay address is re-pinned to these instead. `timeout`
+/// bounds the whole probe.
 pub fn check(
     username: &str,
     password: &str,
     host: &str,
     port: u16,
     host_ips: &[String],
+    gateway_ips: &[String],
     timeout: Duration,
 ) -> UdpResult {
     let tcp_budget = timeout.min(TCP_BUDGET_CAP);
@@ -123,10 +129,23 @@ pub fn check(
         Ok(s) => s,
         Err(e) => return UdpResult::err(UdpKind::Network, e),
     };
-    let relay = match associate(&mut stream, username, password) {
+    let (mut relay, bnd_unspecified) = match associate(&mut stream, username, password) {
         Ok(a) => a,
         Err((kind, detail)) => return UdpResult::err(kind, detail),
     };
+    if bnd_unspecified {
+        if let Some(ip) = gateway_ips.iter().find_map(|s| s.parse::<IpAddr>().ok()) {
+            relay.set_ip(ip);
+        } else if relay.ip().is_loopback() {
+            return UdpResult::err(
+                UdpKind::Other,
+                "the gateway returned an unspecified UDP relay address (0.0.0.0) and the \
+                 control connection runs through the local forwarder, so the TCP peer is \
+                 not the gateway; no pinned gateway IPs are known — re-run setup so the \
+                 [Host] pin exists",
+            );
+        }
+    }
     let wait = timeout.min(UDP_WAIT_CAP);
     // The TCP control connection must stay open for the association to live.
     let exit = whoami_via_relay(relay, wait);
@@ -178,12 +197,13 @@ fn dial(host: &str, port: u16, host_ips: &[String], budget: Duration) -> Result<
 }
 
 /// SOCKS5 greeting + RFC 1929 auth + UDP ASSOCIATE (CMD 3). Returns the
-/// relay endpoint (BND.ADDR:BND.PORT) the UDP datagrams must be sent to.
+/// relay endpoint (BND.ADDR:BND.PORT) the UDP datagrams must be sent to,
+/// and whether BND.ADDR was unspecified (the caller may need to re-pin it).
 fn associate(
     s: &mut TcpStream,
     username: &str,
     password: &str,
-) -> Result<SocketAddr, (UdpKind, String)> {
+) -> Result<(SocketAddr, bool), (UdpKind, String)> {
     let net = |e: std::io::Error| (UdpKind::Network, format!("SOCKS5 exchange failed: {e}"));
     // Offer no-auth AND user/pass; the gateway picks.
     s.write_all(&[5, 2, 0, 2]).map_err(net)?;
@@ -277,13 +297,16 @@ fn associate(
             "the gateway returned UDP relay port 0 (no usable relay endpoint)".into(),
         ));
     }
-    // 0.0.0.0 / :: means "the same host as this TCP connection".
-    if addr.ip().is_unspecified() {
+    // 0.0.0.0 / :: means "the same host as this TCP connection". Through
+    // the local CONNECT forwarder that peer is 127.0.0.1, NOT the gateway;
+    // the flag lets check() re-pin the relay to the real gateway address.
+    let unspecified = addr.ip().is_unspecified();
+    if unspecified {
         if let Ok(peer) = s.peer_addr() {
             addr.set_ip(peer.ip());
         }
     }
-    Ok(addr)
+    Ok((addr, unspecified))
 }
 
 /// Map a non-zero SOCKS5 reply code. Explicit refusals of the command point
