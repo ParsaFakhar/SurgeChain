@@ -1,8 +1,29 @@
-# STATE — Run 34
+# STATE — Run 35
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
+
+## Session-start audit (run 35)
+
+- Last `done:` = ba68562 (slice 49). Unchecked range ba68562..HEAD =
+  dc7bafe/80297aa (HANDOFF-only declarations/audit), b58a20e (user emptied
+  LAST_RUN.md — still 0 bytes, treated as user-owned), and the slice-50
+  CODE: e01d9de (leak-guard core), 7ca3e9b (integration tests), c8b1468
+  (exact-key test fix). The run-34 session was cut off before the checks
+  (sixth cut-off; code survived, verification lost — same pattern as 32).
+- Code review: nothing half-finished. merge_profile strips ALL managed
+  regions first, so an opt-out re-render removes a previously pinned
+  [Host] block; pin_gate_host rejects reserved answers; state leak_guard
+  defaults true / host_ips empty for old files; config leak_guard is
+  Option<bool> with default-ON semantics in apply_config/config_init.
+- Checks on the unchecked tree: build OK, **354 tests / 0 failed** (+13),
+  clippy -D warnings exit 0, fmt FAILED (3 diffs in the new code) →
+  whitespace-only rustfmt fix 8cf1348, then ALL checks re-run green
+  (build OK, 354/0, clippy/fmt clean). Slice 50 done commit lands here.
+- Fresh sandbox: rustup stable 1.101.0; cc + pgrep present; 8 GB / 4 cores.
+- NEXT ACTION from c8b1468's "next:": re-run full checks → done; continue
+  with slice 51 (verify [4/4] UDP-relay check).
 
 ## Session-start audit (run 34)
 
@@ -461,12 +482,24 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     pin); 10.64.0.1 egresses at the Mullvad relay (Norway); sticky-peer
     substitution explains "different UK IP"; browser DoH is the probable
     "USA". Files: HANDOFF/SOURCES.md, HANDOFF/STATE.md.
-50. IN PROGRESS (run 33→34) — implement the slice-49 fix design (a)–(e): managed
-    [General] leak-guard keys, PROTOCOL,DOH rule, [Host] gate pin at
-    render time, --no-leak-guard opt-out persisted in state/config.
-    Files: src/surge/mod.rs, src/state.rs, src/config.rs, src/cli.rs,
-    src/commands/mod.rs, tests/surge.rs, tests/state.rs (+ setup dry-run
-    assertions).
+50. DONE (run 35; code landed in run-34 wip e01d9de/7ca3e9b/c8b1468,
+    audited + rustfmt-fixed 8cf1348 + checks green here: 354 tests (+13),
+    clippy/fmt clean) — leak-guard profile rendering, slice-49 design
+    (a)–(e): [General] udp-policy-not-supported-behaviour=REJECT,
+    hijack-dns=*:53, encrypted-dns-server=https://8.8.8.8/dns-query +
+    encrypted-dns-follow-outbound-mode=true, icmp-forwarding=false,
+    ipv6-vif=auto (dns-server stays 10.64.0.1, ipv6 stays false);
+    [Rule] PROTOCOL,DOH,<NodeMaven> before FINAL (is_owned_rule aware);
+    [Host] gate pin resolved at setup by pin_gate_host (routes Surge →
+    NodeMaven socks5h → direct DoH; reserved answers rejected; omit+warn
+    when unresolvable), persisted as nodemaven.host_ips, rotate/relay keep
+    it, rewrite_conf warns when the pin is missing; --no-leak-guard
+    opt-out persisted in state (serde default true) + config (Option<bool>,
+    apply_config OR-merge, describe, config init --leak-guard/--no-leak-guard).
+    Dry run stays offline (no pin) and says so. Files: src/surge/mod.rs,
+    src/state.rs, src/config.rs, src/cli.rs, src/commands/mod.rs,
+    tests/surge.rs, tests/state.rs, tests/setup_dry_run.rs. Live DoH-egress
+    geo + WebRTC srflx are macOS-only (TEST_PLAN, slice 53).
 51. TODO (run 33) — verify [4/4] UDP-relay check: SOCKS5 UDP ASSOCIATE
     probe (via Surge's SOCKS5 inbound when up, labeled bootstrap direct
     otherwise) + a DNS whoami query to reveal the UDP exit IP; compare
@@ -487,14 +520,14 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 50: read the dns_fallback wiring (state/config/cli/surge/commands),
-then implement the leak-guard rendering (fix design (a)–(e) in Notes)
-with tests. Outstanding USER actions from run 32 remain: macOS
-build + TEST_PLAN A–L, RUNBOOK §12b checklist, credential rotation +
-history purge (35ca652). NEW user action found this run: NodeMaven
-dashboard → Residential & Mobile → Proxy Setup → Authentication →
-Residential card → Protocol SOCKS5 → "Enable UDP support" (required for
-WebRTC UDP to ride the residential exit; the tool cannot toggle it).
+Slice 51: verify [4/4] UDP-relay check — SOCKS5 UDP ASSOCIATE probe +
+DNS whoami to reveal the UDP exit IP, compared with the TCP exit;
+guidance when ASSOCIATE is refused (NodeMaven dashboard UDP toggle).
+Outstanding USER actions: macOS build + TEST_PLAN A–L, RUNBOOK §12b
+checklist, NodeMaven dashboard → Residential & Mobile → Proxy Setup →
+Authentication → Residential card → Protocol SOCKS5 → "Enable UDP
+support" (required for WebRTC UDP to ride the residential exit; the tool
+cannot toggle it), credential rotation + history purge (35ca652).
 
 ## How to check (fresh sandbox)
 
@@ -504,6 +537,10 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
+Run 35: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
+4 cores. Unchecked tree: build OK, 354/0, clippy clean, fmt FAILED (3
+diffs) → rustfmt fix 8cf1348 → all checks re-run green (354/0). Slice 50
+done commit landed.
 Run 34: fresh sandbox — cc + pgrep present, 8 GB RAM / 4 cores; rustup
 stable installing at audit time; baseline results recorded with the
 slice-50 checks. Unchecked range HANDOFF-only (no code to repair).
@@ -544,6 +581,27 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
 ## Notes
 
+- Run 35, slice-51 DESIGN refinement (why NOT Surge's SOCKS5 inbound):
+  Surge rule-matches the FIRST datagram's destination for inbound UDP
+  ASSOCIATE (SOURCES run-33 udp.html row); the probe process is surgechain,
+  not Chrome, so it would match FINAL,Mullvad and measure MULLVAD's UDP
+  exit (Norway) — a permanent false mismatch vs the UK TCP exit. Instead:
+  the TCP control connection rides the existing ConnectForwarder (Surge
+  6152 → FINAL,Mullvad → gate), and the UDP datagrams to the returned BND
+  address ride the VIF (FINAL,Mullvad) when Enhanced Mode is ON — same
+  Mullvad exit as the control connection, so a source-IP association check
+  at NodeMaven holds. Enhanced Mode OFF → datagrams go direct from the
+  real IP → probable source-mismatch drop → NoAnswer guidance names
+  Enhanced Mode. Surge down → bootstrap direct (labeled). No profile
+  change needed. NodeMaven's actual source-validation behavior is
+  UNVERIFIED until the live TEST_PLAN step.
+- Run 35, whoami CONFIRMED live (DoH JSON, both 8.8.8.8 and dns.google):
+  TXT whoami.ds.akahelp.net returns single character-strings "ip<addr>" /
+  "ns<resolver>" / "ecs<subnet>" — NO space after "ip". The "ip" record is
+  the source IP of the DNS query = NodeMaven's residential UDP peer = the
+  WebRTC srflx candidate. Fallback: A myip.opendns.com @208.67.222.222
+  (OpenDNS echoes the client IP as the A record; well-known mechanism,
+  live behavior through the chain UNVERIFIED until TEST_PLAN).
 - Run 33, slice-49 DIAGNOSIS (rows in SOURCES.md; labels per protocol):
   * DNS-leak test shows NORWAY — CONFIRMED mechanism: [General]
     dns-server = 10.64.0.1 is Mullvad's in-tunnel resolver; its queries
