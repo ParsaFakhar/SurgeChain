@@ -1,8 +1,34 @@
-# STATE — Run 32
+# STATE — Run 33
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
+
+## Session-start audit (run 33)
+
+- Last `done:` = 036eb77 (slice 47, PROJECT COMPLETE run 32). Unchecked
+  range 036eb77..HEAD = 12b9c65 only (user rewrote LAST_RUN.md, +16/-54).
+  HANDOFF-only → nothing to repair. Reopened by NEW demands, not code.
+- NEW LAST_RUN demands (2026-12-29):
+  (1) DNS-leak + WebRTC-leak sites must show UK (the chosen residential
+      exit country), NOT the real country (Norway). HARD CONSTRAINT: do
+      NOT disable WebRTC or harden-browser settings — disabling alarms
+      fingerprinters; the traffic must be ROUTED through the residential
+      proxy instead. Field symptom: INCONSISTENT results — sometimes the
+      real IP, sometimes USA, sometimes a DIFFERENT UK IP. → slices 49–50.
+  (2) https://ips.al/tls reports TLS fingerprint "linux/android" on the
+      macOS device. Research: can the TLS fingerprint be made macOS?
+      Does the NodeMaven exit change it / can it be kept unchanged?
+      User expects this may be hard. → slice 51 (research-first).
+- Code surface (read, confirmed): [General] dns-server = 10.64.0.1
+  (Mullvad resolver INSIDE the tunnel → egresses at the Mullvad relay,
+  Norway — probable DNS-leak-test "Norway" source); ipv6 = false;
+  NodeMaven socks5 udp-relay=true, underlying-proxy=Mullvad;
+  [Rule] PROCESS-NAME Chrome → NodeMaven-GB, FINAL,Mullvad (non-Chrome
+  apps + any UDP the SOCKS5 path drops egress at Mullvad). Mechanisms
+  to be confirmed by slice-49 research before any code change.
+- Baseline checks on the unchecked tree: pending (slice 48; toolchain
+  installing in this fresh sandbox).
 
 ## Session-start audit (run 32, confirmed from git + checks)
 
@@ -403,17 +429,42 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     changed since slice 45. NO binary deliverable (user builds on
     macOS); exact commands in the chat reply. PROJECT COMPLETE.
 
+48. IN PROGRESS (run 33) — session-start audit above + baseline checks on
+    the unchecked tree (build, tests, clippy -D warnings, fmt). No code
+    changes. Files: HANDOFF/STATE.md.
+49. TODO (run 33) — research the leak paths BEFORE changing code: how
+    Surge routes UDP (SOCKS5 udp-relay + UDP ASSOCIATE through
+    underlying-proxy WireGuard), whether NodeMaven supports UDP at all,
+    where 10.64.0.1 answers egress (Mullvad relay country), what
+    dnsleaktest/browserleaks-style sites actually measure, WebRTC
+    host/mDNS/srflx candidates under a VIF, and how each field symptom
+    (Norway / USA / real IP / different UK IP) can arise. Label every
+    mechanism confirmed/probable/unverified; SOURCES rows. Deliverable:
+    a written diagnosis + a feasible fix design that keeps WebRTC ON.
+    Files: HANDOFF/SOURCES.md, HANDOFF/STATE.md.
+50. TODO (run 33) — implement the slice-49 fix design (profile DNS/UDP/
+    routing changes + any new check command) with tests; exact scope
+    fixed after the research. Files: TBD (likely src/surge/mod.rs,
+    src/commands/mod.rs, src/cli.rs, tests/).
+51. TODO (run 33) — TLS-fingerprint research (ips.al/tls "linux/android"
+    on macOS): what the site fingerprints (JA3/JA4/HTTP2), whether a
+    SOCKS5/WireGuard/TCP-shim chain can alter a ClientHello (expected:
+    no — TLS is end-to-end), Surge MITM re-origination as the probable
+    culprit, and whether a macOS-looking fingerprint is achievable
+    without touching the browser. SOURCES rows + RUNBOOK guidance;
+    code only if a feasible lever exists. Files: HANDOFF/SOURCES.md,
+    RUNBOOK.md (+ code if feasible).
+52. TODO (run 33) — final write-up, last slice: RUNBOOK + TEST_PLAN
+    run-33 steps, CHANGELOG, SOURCES audit row, FINAL.md rewrite, STATE.
+    Deliverable: docs + exact macOS commands (no Linux binary hand-off).
+
 ## NEXT ACTION
 
-NONE — all slices (1–47) DONE; PROJECT COMPLETE (run 32). The exact
-pull/build/install/run commands are in the final chat reply. Outstanding
-USER actions: (1) build on macOS + run TEST_PLAN A–L (especially L: the
-live routed NodeMaven check, Auth-final, bootstrap labels, and the
-corrupt-profile recovery rehearsal — the field profile is still corrupt
-until the next relay/doctor --fix recovers it); (2) apply the RUNBOOK
-§12b Surge settings checklist; (3) SECURITY: rotate the Mullvad account
-+ NodeMaven password exposed in public history (35ca652), then purge
-with git filter-repo/BFG (agent forbidden from rewriting history).
+Slice 48: run the baseline checks (build, cargo test, clippy -D warnings,
+fmt --check) on the unchecked tree, record results in STATE, commit
+"done: slice 48". Then slice 49 (leak-path research). Outstanding USER
+actions from run 32 remain: macOS build + TEST_PLAN A–L, RUNBOOK §12b
+checklist, credential rotation + history purge (35ca652).
 
 ## How to check (fresh sandbox)
 
