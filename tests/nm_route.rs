@@ -139,6 +139,12 @@ fn socks_conn(mut s: TcpStream, reject_auth: bool) {
     if s.read_exact(&mut pb).is_err() {
         return;
     }
+    if rh[1] == 3 {
+        // Slice 51: this gateway has no UDP relay — refuse the ASSOCIATE
+        // the way NodeMaven does with the dashboard toggle OFF.
+        let _ = s.write_all(&[5, 7, 0, 1, 0, 0, 0, 0, 0, 0]);
+        return;
+    }
     if s.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).is_err() {
         return;
     }
@@ -432,9 +438,20 @@ fn verify_tries_surge_first_and_labels_the_direct_fallback() {
     let out = run_verify(&dir);
     let t = text(&out);
     assert!(
-        t.contains("[3/3] NodeMaven credentials (through Mullvad when Surge is up)"),
+        t.contains("[3/4] NodeMaven credentials (through Mullvad when Surge is up)"),
         "{t}"
     );
+    assert!(
+        t.contains("[4/4] UDP relay (the WebRTC path)"),
+        "{t}"
+    );
+    assert!(
+        t.contains("route: UDP ASSOCIATE through Surge (127.0.0.1:6152)"),
+        "{t}"
+    );
+    // The fake gateway refuses UDP ASSOCIATE (rep 0x07): a definitive
+    // answer is final — the dashboard-toggle guidance must appear.
+    assert!(t.contains("Enable UDP support"), "{t}");
     assert!(
         t.contains("route: NodeMaven through Surge (127.0.0.1:6152)"),
         "{t}"
@@ -466,5 +483,9 @@ fn verify_without_surge_labels_the_dial_as_the_bootstrap_path() {
         "{t}"
     );
     assert!(!t.contains("through Surge (127.0.0.1:6152)"), "{t}");
-    assert_eq!(socks.conns.load(Ordering::SeqCst), 1);
+    // Two TCP dials: the [3/4] credential check and the [4/4] UDP ASSOCIATE
+    // control connection (the fake gateway refuses it, rep 0x07).
+    assert_eq!(socks.conns.load(Ordering::SeqCst), 2);
+    assert!(t.contains("[4/4] UDP relay (the WebRTC path)"), "{t}");
+    assert!(t.contains("Enable UDP support"), "{t}");
 }
