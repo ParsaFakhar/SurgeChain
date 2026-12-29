@@ -5,6 +5,99 @@ refer to `HANDOFF/AUDIT.md`.︌︌ Items are labelled **bugfix** (demonstrable d
 in the Python code),︌︌ **improvement** (no demonstrable bug),‬‬ or **semantic
 change** (behaviour deliberately different,︋︋ per the task's requirements).‬‬
 
+## Run 26–32 — relay/profile atomicity + recovery, saved-account API fallback, server rotation, NodeMaven only through Mullvad, Surge settings checklist (`2.3.0`)
+
+Run 26 closed the run-20–25 round (slice 40 write-up, PROJECT COMPLETE).
+The 2026-12-28T22:28 field transcript (524 lines, git 27d1849) reopened it
+with five new demands → slices 42–46. Crate version unchanged (`2.3.0`).
+Field confirmations from that transcript: slice 38 (PATH-shadow install)
+and slice 39 (reserved-answer POISONED DNS verdict) both WORK live; setup
+succeeded via the NodeMaven retry (device slots 4/5, UK/BT exit, relay
+no-osl-wg-101, handshake 172 ms).
+
+- **bugfix (slice 42, runs 27–28):** the "not connecting at all" relay
+  failure, fixed at three layers. (a) ATOMICITY:
+  `commands::commit_conf_then_state` rewrites the profile BEFORE saving
+  state.json (relay AND rotate); a failed rewrite leaves state + profile +
+  shim on the OLD relay instead of pointing state at a relay the profile
+  never got. (b) RECOVERY: `write_profile` rebuilds from the newest
+  balanced `.bak-*` backup when the live managed block is corrupt (the
+  field's "unterminated surgechain managed block … refusing to rewrite"
+  dead-end, also hit by `doctor --fix`); the corrupted file is still
+  backed up first. (c) ROOT CAUSE: legacy takeover emitted NESTED managed
+  opens (the Rule block landed INSIDE the WireGuard region because
+  `next_header` counted the region's internal header as a user boundary);
+  Surge re-saving such a file is the plausible source of the dropped
+  marker. `next_header` now ignores headers inside managed regions;
+  `strip_managed` refuses a nested open and requires strict open/close
+  alternation (a stray close is corruption too — the old parser silently
+  ATE user lines between blocks). 306 tests (+10).
+- **bugfix (slice 43, runs 29–30):** `devices` prompted for the Mullvad
+  account although setup had saved it, then died on a bare direct dial
+  (Connection refused) with no fallback. `account_or_ask`: flag/env →
+  state.json → config.json → prompt (LAST resort); `nm_proxy_from_dir`:
+  state full username → config base login → None; `api_client` for
+  devices/evict: explicit `--api-proxy` honored ALONE, else cheap
+  `probe_api` per route, first 2xx wins, block page = next route;
+  `locations` gained the relay-cache fallback. 318 tests (+12).
+- **feature (slice 44, run 30):** Mullvad server rotation.
+  `pick_relay_avoiding` in src/relay.rs: a bare `surgechain relay` lands
+  on ANOTHER server in the SAME location (the user's "rotating on
+  Norway/Oslo on another server"); an explicit hostname request wins over
+  avoidance; a single-relay location widens to the same COUNTRY (loud
+  warning); a single-relay country keeps the current server (rotation
+  impossible, warned). Country/city change stays `--mullvad-location`.
+  relay() also got the outer cache catch (a dead explicit `--api-proxy`
+  no longer blocks rotation when the cache knows the relays). 330 tests
+  (+12).
+- **feature (slice 45, runs 31–32):** NodeMaven only through Mullvad (user
+  demand: "we should never directly connect to nodemaven, only through
+  Mullvad"). reqwest cannot chain proxies (seanmonstar/reqwest#2947, open)
+  → `net::ConnectForwarder`: a local listener that sends
+  `CONNECT host:port` through Surge's 6152 listener and pipes bytes on a
+  2xx (non-2xx/dead upstream closes the client — reqwest sees a transport
+  failure, never a fake tunnel; stop-on-drop).
+  `commands::nm_check_routed[_with_target]`: Surge up → the socks5h check
+  rides the forwarder (exits via Mullvad like the data plane); Ok/Auth
+  answers are FINAL (a refused password is never retried directly);
+  transport failure or no listener → the DIRECT dial, labeled "bootstrap
+  path" (the first setup has no tunnel — the paradox's only solution).
+  Wired into all four callers (setup preflight, verify [3/3] relabeled
+  "through Mullvad when Surge is up", rotate post-check, config init).
+  `trusted_doh_view`: Surge first, then NodeMaven, then direct.
+  `api_client`/`api_relays` route order: direct → Surge (via Mullvad) →
+  NodeMaven direct (labeled bootstrap); the cache-fallback registration
+  client prefers Surge while the chain is up. `doctor --network` adds
+  "Surge 6152 (via Mullvad)" + "NodeMaven via Mullvad" routes. RUNBOOK
+  §10a/§10e/§10f/§11b. 341 tests (+11: 2 forwarder unit, 3 SOCKS5-over-
+  CONNECT integration, 6 nm_route incl. 2 binary verify tests; all
+  offline, serialized on the real 6152 port).
+- **docs (slice 46, run 32):** the DNS-timeout / near-zero-throughput
+  explanation + Surge app settings checklist. RUNBOOK §12a: the
+  poor-network notification fires when a TCP handshake exceeds 2000 ms
+  and the follow-up DNS probe (2000 ms budget) to `10.64.0.1` — which
+  rides the single shim TCP connection — also stalls: TCP-over-TCP
+  head-of-line blocking + double-retransmission meltdown under Chrome's
+  parallel load (WireGuard officially refuses TCP mode; the shim is the
+  price of UDP-blocked networks). Mitigations: keep `block-quic=adaptive`,
+  rotate to a cleaner relay, reduce parallel load, opt-in `--dns-fallback`
+  trade-off. §12b: app ON/OFF/values table (Enhanced Mode, Set as System
+  Proxy, port 6152, DNS section incl. `encrypted-dns-follow-outbound-mode`
+  default-DIRECT trap, `hijack-dns`, `allow-dns-svcb`, `vif-lockdown` beta,
+  MITM off, skip-proxy semantics). §12c: 172.20.10.* = Apple hotspot
+  (confirmed); the hijacked A+AAAA pair encodes one private IPv4 twice
+  (probable DNS64-style translation); the chain is immune by design
+  (socks5h + tunnel DNS + relay-by-IP). SOURCES: 8 rows from primary
+  sources.
+- **process (runs 29–32):** the cut-off pattern struck three more times.
+  Run 29's slice-43 code was pushed but its done commit lost (run 30
+  re-verified 318/0 and landed it). Run 30's slice-45 edits were chat-only
+  and lost entirely (run 31 implemented from scratch). Run 31 pushed all
+  slice-45 code + tests but died before the checks/done commit (run 32
+  re-ran everything: 341/0, clippy/fmt clean — the LAST_RUN claim
+  CONFIRMED — and landed the done commit). Lesson re-applied: git is the
+  evidence, chat is not; every slice step is pushed before the next one.
+
 ## Run 24–25 — install defeats PATH shadowing, reserved-answer hijack verdict (`2.3.0`)
 
 The 2026-12-28 field transcript ("still the same old issue") had two root
