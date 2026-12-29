@@ -732,3 +732,83 @@ Guardrails:
 is unchanged: NodeMaven preflight → relay list → devices → reuse/evict →
 create → profile — a full account no longer leaves you with nothing
 registered. Live proof on a real account: TEST_PLAN step J.
+
+---
+
+## 12. Surge app settings checklist (and the DNS-timeout / slow-under-load explanation)
+
+### 12a. "Poor network quality" and DNS timeout `10.64.0.1:53` under Chrome load
+
+What Surge actually does (official kb FAQ): when a TCP handshake takes
+more than **2000 ms**, Surge sends a DNS query to **every traditional DNS
+server** in the profile and, if nothing answers within **2000 ms**, shows
+the poor-network notification. In this profile the only traditional
+server is `10.64.0.1` — Mullvad's resolver, reachable **only inside the
+WireGuard tunnel** — so that probe rides the same single udp2tcp TCP
+connection as everything else.
+
+Why it stalls under load: WireGuard-over-TCP is **TCP-over-TCP**. One lost
+packet on the outer connection stalls ALL inner flows until it is
+retransmitted (head-of-line blocking), and both reliable layers retransmit
+the same loss — congestion compounds ("TCP meltdown"). WireGuard's official
+docs explicitly refuse TCP mode for exactly this reason; the shim is the
+price of admission on a network that blocks UDP, not a bug in it. Chrome
+opens dozens of parallel connections, so under load the handshake AND the
+DNS probe both cross 2 s → the notification and near-zero throughput. The
+❌ DNS timeout in the configuration test (§6) is the same mechanism at idle.
+
+What helps, in order:
+
+1. **Keep `block-quic=adaptive`** (managed). QUIC over a TCP-based proxy
+   doubles the meltdown (two nested reliable transports); Surge blocks it
+   by default and apps fall back to TCP/HTTPS automatically. Do not allow
+   QUIC "for speed" — it is the opposite here.
+2. **Rotate to a cleaner relay**: `surgechain relay` picks another server
+   in the SAME location; `--mullvad-location 'Country/City'` changes it.
+   Loss and RTT on the outer TCP are the trigger — a different relay often
+   fixes it outright.
+3. **Reduce parallel load** (fewer tabs/downloads at once): meltdown scales
+   with the number of active flows sharing the one outer connection.
+4. If the network ever allows UDP, the Mullvad app's own UDP/LWO path is
+   faster — but then the app owns the tunnel and this Surge chain is not
+   needed. The chain exists for filtered networks.
+5. `--dns-fallback` (§11g, opt-in) adds `system` DNS so names still resolve
+   when the tunnel stalls — at the cost of leaking queries to the ISP, and
+   on a hijacked hotspot network those system answers may be poisoned
+   (§12c). Prefer fixing the relay first.
+
+### 12b. The app checklist (More ▸ Settings unless noted)
+
+| Setting | Value | Why |
+|---|---|---|
+| Enhanced Mode | **ON** | The VIF takes over apps that ignore the system proxy; `FINAL,Mullvad` then applies to everything. Quit AdGuard / Viscosity / Little Snitch first — known VIF conflicts (kb FAQ). |
+| Set as System Proxy | **ON** | Proxy-aware apps, and surgechain's own routed probes/API fallback, use the HTTP listener. |
+| HTTP listener port | **6152** (default) | surgechain probes `127.0.0.1:6152` for every Surge route; a custom port silently disables them. |
+| Profile type | local file, **not Managed** | Managed (remote-updated) profiles refuse local edits; surgechain writes a local file, so keep it that way. |
+| DNS ▸ `dns-server` | `10.64.0.1` (managed) | In-tunnel resolver, no ISP leak. `10.64.0.1, system` only via opt-in `--dns-fallback` (§11g). |
+| DNS ▸ `encrypted-dns-server` | leave **unset** (recommended) | If you set one, ALSO set `encrypted-dns-follow-outbound-mode = true`: by default DoH goes DIRECT (bypasses rules) and dies on a filtered network. With encrypted DNS set, traditional servers only do connectivity tests + bootstrap. |
+| DNS ▸ `hijack-dns` | leave unset | Only needed for hardcoded-DNS devices/apps; Chrome uses the system resolver, which the VIF already hijacks. |
+| DNS ▸ `allow-dns-svcb` | **false** (default) | Type-65 HTTPS answers carry IP hints that would bypass Surge's fake-IP domain mapping. |
+| `ipv6` | `false` (managed) | Avoids AAAA stalls on v6-broken/hotspot networks. |
+| QUIC (`block-quic`) | `adaptive` on NodeMaven (managed) | §12a — never allow QUIC over this TCP-based chain. |
+| `vif-lockdown` (Mac 6.13+, beta) | optional **ON** | Blocks the quit/crash/update leak gap (traffic dies instead of going out directly). Needs Surge Helper; turn on "Automatically relaunch Surge after crash"; menu-bar **Release** unblocks in a pinch. |
+| MITM | **OFF** | Not needed for this chain; breaks certificate-pinned apps. |
+| `skip-proxy` | defaults | It is the system "Bypass Proxy" list / a takeover-mode switch (proxy → VIF), NOT "no proxy" (kb FAQ). |
+| `loglevel` | set in Diagnostic Settings | Removed from profiles in Mac 6.13 — More ▸ Settings ▸ Diagnostic Settings. |
+| Poor-network notification | optional OFF | If §12a is understood and the noise is unwanted; the underlying stall is still real. |
+
+### 12c. Hotspot networks (`172.20.10.x`)
+
+`172.20.10.*` is Apple Personal Hotspot's client range (confirmed). The
+carrier behind it may be IPv6-only with NAT64/DNS64: local DNS answers can
+be synthesized or hijacked — the field case returned A `10.10.34.35` plus
+an AAAA whose last four groups spell the same octets
+(`2001:4188:2:600:10:10:34:35`), i.e. one private IPv4 encoded twice
+(probable DNS64-style translation; the embedding is octet-per-group, not
+the standard RFC 6052 layout).
+
+The chain is immune by design: NodeMaven resolves remotely (socks5h), app
+DNS rides the tunnel (`10.64.0.1`), and the shim dials the relay **by IP**
+over TCP 443. Only DIRECT dials are casualties — the bootstrap `setup`
+preflight and doctor's direct route — and `doctor --network` labels them
+(POISONED DNS verdict, §10e).
