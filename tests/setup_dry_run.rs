@@ -62,9 +62,22 @@ fn dry_run_prints_a_sample_and_writes_nothing() {
         "[WireGuard",
         "[Rule]",
         "NodeMaven-GB",
+        // Slice 50: the leak guard is ON by default, even in a dry run.
+        "udp-policy-not-supported-behaviour = REJECT",
+        "hijack-dns = *:53",
+        "encrypted-dns-server = https://8.8.8.8/dns-query",
+        "encrypted-dns-follow-outbound-mode = true",
+        "icmp-forwarding = false",
+        "ipv6-vif = auto",
+        "PROTOCOL,DOH,NodeMaven-GB",
     ] {
         assert!(stdout.contains(needle), "missing {needle} in:\n{stdout}");
     }
+    // The [Host] gate pin needs DNS: a dry run stays offline, so no pin.
+    assert!(
+        !stdout.contains("gate.nodemaven.com = "),
+        "a dry run must not resolve/pin the gate:\n{stdout}"
+    );
     // Placeholders only: a dry run must not mint a usable key or print creds.
     assert!(stdout.contains("your_proxy_username"), "{stdout}");
     assert!(
@@ -194,4 +207,106 @@ fn saved_config_dns_fallback_reaches_a_bare_dry_run() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(!stdout.contains(", system"), "{stdout}");
+}
+
+/// Slice 50: `--no-leak-guard` restores the pre-leak-guard sample; the guard
+/// is ON by default (the opposite polarity of --dns-fallback).
+#[test]
+fn dry_run_no_leak_guard_flag_restores_the_old_sample() {
+    let tmp = TempDir::new().unwrap();
+    let conf = tmp.path().join("Test.conf");
+    let cache = tmp.path().join("relays.json");
+    fs::write(&cache, RELAYS).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_surgechain"))
+        .arg("setup")
+        .arg("--dry-run")
+        .arg("--no-leak-guard")
+        .args(["--location", "UK", "--isp", "bt"])
+        .args(["--mullvad-location", "Norway/Oslo"])
+        .arg("--conf")
+        .arg(&conf)
+        .arg("--state-dir")
+        .arg(tmp.path().join("state"))
+        .arg("--relay-cache")
+        .arg(&cache)
+        .env("HOME", tmp.path())
+        .env("SURGECHAIN_ALLOW_ROOT", "1")
+        .output()
+        .expect("spawn surgechain");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for needle in [
+        "udp-policy-not-supported-behaviour",
+        "hijack-dns",
+        "encrypted-dns-server",
+        "encrypted-dns-follow-outbound-mode",
+        "icmp-forwarding",
+        "ipv6-vif",
+        "PROTOCOL,DOH",
+    ] {
+        assert!(!stdout.contains(needle), "opt-out must drop {needle}:\n{stdout}");
+    }
+    assert!(stdout.contains("dns-server = 10.64.0.1"), "{stdout}");
+    assert!(stdout.contains("FINAL,Mullvad"), "{stdout}");
+    assert!(!conf.exists(), "--conf was created by a dry run");
+}
+
+/// A remembered `leak_guard: false` (config init --no-leak-guard) must reach
+/// a bare `setup` through apply_config; absent = the default ON guard.
+#[test]
+fn saved_config_leak_guard_false_reaches_a_bare_dry_run() {
+    let tmp = TempDir::new().unwrap();
+    let conf = tmp.path().join("Test.conf");
+    let state = tmp.path().join("state");
+    fs::create_dir_all(&state).unwrap();
+
+    let run_bare = || {
+        Command::new(env!("CARGO_BIN_EXE_surgechain"))
+            .arg("setup")
+            .arg("--dry-run")
+            .args(["--location", "UK", "--isp", "bt"])
+            .args(["--mullvad-location", "Norway/Oslo"])
+            .arg("--conf")
+            .arg(&conf)
+            .arg("--state-dir")
+            .arg(&state)
+            .env("HOME", tmp.path())
+            .env("SURGECHAIN_ALLOW_ROOT", "1")
+            .output()
+            .expect("spawn surgechain")
+    };
+
+    fs::write(state.join("config.json"), br#"{"leak_guard":false}"#).unwrap();
+    let out = run_bare();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !stdout.contains("udp-policy-not-supported-behaviour"),
+        "remembered opt-out ignored:\n{stdout}"
+    );
+    assert!(!stdout.contains("PROTOCOL,DOH"), "{stdout}");
+
+    // Absent key -> default ON.
+    fs::write(state.join("config.json"), br#"{"location":"UK"}"#).unwrap();
+    let out = run_bare();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("udp-policy-not-supported-behaviour = REJECT"),
+        "default guard missing:\n{stdout}"
+    );
+    assert!(stdout.contains("PROTOCOL,DOH,NodeMaven-GB"), "{stdout}");
+    assert!(!state.join("state.json").exists(), "dry run wrote state");
 }

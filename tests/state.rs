@@ -139,6 +139,34 @@ fn dns_fallback_defaults_false_and_round_trips() {
     assert!(state::load(out.path()).unwrap().dns_fallback);
 }
 
+/// Old `state.json` files have no `leak_guard` key: they must load with the
+/// guard ON (the fix applies on the next profile render), and an explicit
+/// opt-out must survive save/load so rotate/relay keep it.
+#[test]
+fn leak_guard_defaults_true_and_round_trips() {
+    let mut s = load_fixture();
+    assert!(s.leak_guard, "fixture predates the key; guard defaults ON");
+    s.leak_guard = false;
+    let out = TempDir::new().unwrap();
+    state::save(out.path(), &s).unwrap();
+    let text = fs::read_to_string(out.path().join("state.json")).unwrap();
+    assert!(text.contains("\"leak_guard\": false"), "{text}");
+    assert!(!state::load(out.path()).unwrap().leak_guard);
+}
+
+/// Old files have no `host_ips`: empty (no pin). A setup-resolved pin must
+/// survive save/load so rotate/relay keep it.
+#[test]
+fn host_ips_default_empty_and_round_trip() {
+    let mut s = load_fixture();
+    assert!(s.nodemaven.host_ips.is_empty(), "fixture predates the key");
+    s.nodemaven.host_ips = vec!["203.0.113.7".into(), "203.0.113.8".into()];
+    let out = TempDir::new().unwrap();
+    state::save(out.path(), &s).unwrap();
+    let back = state::load(out.path()).unwrap();
+    assert_eq!(back.nodemaven.host_ips, s.nodemaven.host_ips);
+}
+
 #[test]
 fn missing_state_points_at_setup() {
     let d = TempDir::new().unwrap();

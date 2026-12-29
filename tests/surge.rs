@@ -480,3 +480,96 @@ fn a_balanced_live_file_merges_normally_even_with_corrupt_backups() {
     assert!(out.contains("live-edit = keep"));
     assert_eq!(out, live, "idempotent merge — recovery must not fire");
 }
+
+// ── Slice 50: leak guard (DNS + WebRTC UDP ride the residential exit) ──────
+
+#[test]
+fn leak_guard_renders_general_keys_and_doh_rule_before_final() {
+    let out = render_full(&params()).unwrap();
+    let general = section_body(&out, "General");
+    for key in [
+        "udp-policy-not-supported-behaviour = REJECT",
+        "hijack-dns = *:53",
+        "encrypted-dns-server = https://8.8.8.8/dns-query",
+        "encrypted-dns-follow-outbound-mode = true",
+        "icmp-forwarding = false",
+        "ipv6-vif = auto",
+    ] {
+        assert!(general.contains(key), "missing from [General]: {key}");
+    }
+    // The tunnel resolver and the v6 switch stay as before.
+    assert!(general.contains("dns-server = 10.64.0.1"));
+    assert!(general.contains("ipv6 = false"));
+    let rule = section_body(&out, "Rule");
+    let doh = rule.find("PROTOCOL,DOH,NodeMaven-GB").expect("DOH rule");
+    let fin = rule.find("FINAL,Mullvad").expect("FINAL");
+    assert!(doh < fin, "PROTOCOL,DOH must precede FINAL:\n{rule}");
+    // No resolved gate IPs in these params -> no [Host] pin.
+    assert!(!out.contains("gate.nodemaven.com = "));
+}
+
+#[test]
+fn no_leak_guard_restores_the_pre_slice50_rendering() {
+    let mut p = params();
+    p.leak_guard = false;
+    let out = render_full(&p).unwrap();
+    for key in [
+        "udp-policy-not-supported-behaviour",
+        "hijack-dns",
+        "encrypted-dns-server",
+        "encrypted-dns-follow-outbound-mode",
+        "icmp-forwarding",
+        "ipv6-vif",
+        "PROTOCOL,DOH",
+        "Leak guard",
+    ] {
+        assert!(!out.contains(key), "opt-out must drop: {key}");
+    }
+    assert!(out.contains("dns-server = 10.64.0.1"));
+    assert!(out.contains("FINAL,Mullvad"));
+    assert_eq!(merge_profile(&out, &p).unwrap(), out);
+}
+
+#[test]
+fn host_pin_merges_into_the_users_host_section_and_strips_cleanly() {
+    let mut p = params();
+    p.nm_host_ips = vec!["203.0.113.7".into(), "203.0.113.8".into()];
+    let out = merge_profile(USER_PROFILE, &p).unwrap();
+    assert!(out.contains("gate.nodemaven.com = 203.0.113.7, 203.0.113.8"));
+    // The user's own [Host] entry survives, and the pin lands in [Host].
+    assert!(out.contains("example.com = 1.2.3.4"));
+    let host = section_body(&out, "Host");
+    assert!(host.contains("gate.nodemaven.com = "));
+    assert!(host.contains("example.com = 1.2.3.4"));
+    // Idempotent, and a second merge does not duplicate the pin.
+    let twice = merge_profile(&out, &p).unwrap();
+    assert_eq!(twice, out);
+    assert_eq!(count(&twice, "gate.nodemaven.com = "), 1);
+    // remove_managed strips the pin but keeps the user's entry.
+    let removed = remove_managed(&out, &p).unwrap();
+    assert!(!removed.contains("gate.nodemaven.com = "));
+    assert!(removed.contains("example.com = 1.2.3.4"));
+}
+
+#[test]
+fn host_pin_is_omitted_without_ips_or_with_an_ip_literal_host() {
+    let mut p = params();
+    assert!(!render_full(&p).unwrap().contains("gate.nodemaven.com = "));
+    p.nm_host_ips = vec!["203.0.113.7".into()];
+    p.nm_host = "198.51.100.9".into();
+    assert!(!render_full(&p).unwrap().contains("198.51.100.9 = "));
+    p.nm_host = "gate.nodemaven.com".into();
+    p.leak_guard = false;
+    assert!(!render_full(&p).unwrap().contains("gate.nodemaven.com = "));
+}
+
+#[test]
+fn guard_and_pin_survive_a_legacy_takeover_idempotently() {
+    let legacy = include_str!("../legacy/Test.conf");
+    let mut p = params();
+    p.nm_host_ips = vec!["203.0.113.7".into()];
+    let out = merge_profile(legacy, &p).unwrap();
+    assert_eq!(count(&out, "PROTOCOL,DOH,NodeMaven-GB"), 1);
+    assert_eq!(count(&out, "gate.nodemaven.com = 203.0.113.7"), 1);
+    assert_eq!(merge_profile(&out, &p).unwrap(), out);
+}
