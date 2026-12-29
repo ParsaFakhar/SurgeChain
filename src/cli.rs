@@ -264,6 +264,11 @@ pub struct VerifyArgs {
     pub wg: WgArgs,
     #[arg(long)]
     pub no_proxy_check: bool,
+    /// Skip the [4/4] UDP-relay check (SOCKS5 UDP ASSOCIATE + DNS whoami
+    /// through the gateway). The check proves WebRTC UDP can ride the
+    /// residential exit; skip it on networks that block all UDP
+    #[arg(long)]
+    pub no_udp_check: bool,
     /// Non-destructive liveness: TCP connect to the relay ports only (E9);
     /// skips the session-taking handshake probe and the proxy check
     #[arg(long)]

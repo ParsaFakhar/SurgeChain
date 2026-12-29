@@ -7,7 +7,7 @@
 //! * it points at a path that moved (`cargo clean`, a re-clone, `~/bin` moved),
 //! * it points at a *copy* that was never refreshed after `cargo build`
 //!   (`~/bin/surgechain` from the previous run). launchd then keeps a healthy
-//!   job alive that runs stale code, and `verify [1/3]` fails on a shim that
+//!   job alive that runs stale code, and `verify [1/4]` fails on a shim that
 //!   "is running" but does not implement the fix you just built.
 //!
 //! Plus the shim-specific two: a job that is "loaded" but not running, and a

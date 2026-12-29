@@ -204,11 +204,20 @@ pub fn commit_conf_then_state(dir: &Path, s: &State) -> Result<()> {
 }
 
 /// Python `_verify`: WireGuard probe through the shim + NodeMaven egress
-/// check. `quick` skips the data-plane DNS wait and the proxy check.
-fn verify(s: &State, timeout: f64, no_wg_check: bool, no_proxy_check: bool, quick: bool) -> bool {
+/// check + the slice-51 UDP-relay probe. `quick` skips the data-plane DNS
+/// wait, the proxy check and the UDP check.
+fn verify(
+    s: &State,
+    timeout: f64,
+    no_wg_check: bool,
+    no_proxy_check: bool,
+    no_udp_check: bool,
+    quick: bool,
+) -> bool {
     let mut ok = true;
+    let mut tcp_exit: Option<String> = None;
     if !no_wg_check {
-        log::info("  [1/3] WireGuard handshake: local shim → relay, over TCP");
+        log::info("  [1/4] WireGuard handshake: local shim → relay, over TCP");
         log::info("  · probing with the profile's own key: if Surge is already running");
         log::info("    this profile, the probe takes over the session for a moment and");
         log::info("    Surge re-handshakes right after. --no-wg-check skips the probe.");
@@ -252,7 +261,9 @@ fn verify(s: &State, timeout: f64, no_wg_check: bool, no_proxy_check: bool, quic
                 s.relay.tcp_port
             ));
             if let Some(dns) = res.dns {
-                log::ok(format!("data plane: DNS through the tunnel answered {dns}"));
+                log::ok(format!(
+                    "[2/4] data plane: DNS through the tunnel answered {dns}"
+                ));
             } else if let Some(err) = res.error {
                 log::warn(err);
                 ok = false;
@@ -268,7 +279,7 @@ fn verify(s: &State, timeout: f64, no_wg_check: bool, no_proxy_check: bool, quic
         }
     }
     if !quick && !no_proxy_check {
-        log::info("  [3/3] NodeMaven credentials (through Mullvad when Surge is up)");
+        log::info("  [3/4] NodeMaven credentials (through Mullvad when Surge is up)");
         let nm = &s.nodemaven;
         let res = nm_check_routed(
             &nm.username,
@@ -278,6 +289,7 @@ fn verify(s: &State, timeout: f64, no_wg_check: bool, no_proxy_check: bool, quic
             Duration::from_secs(25),
         );
         if res.ok {
+            tcp_exit = res.ip.clone();
             log::ok(format!(
                 "NodeMaven reachable, exit IP {} — {}",
                 res.ip.unwrap_or_default(),
@@ -304,6 +316,66 @@ fn verify(s: &State, timeout: f64, no_wg_check: bool, no_proxy_check: bool, quic
             if res.kind == nodemaven::CheckKind::Auth {
                 log::info(format!("    the username sent was: {}", nm.username));
                 log::info(format!("    the password was {} chars", nm.password.len()));
+            }
+            ok = false;
+        }
+    }
+    if !quick && !no_proxy_check && !no_udp_check {
+        log::info("  [4/4] UDP relay (the WebRTC path): SOCKS5 UDP ASSOCIATE + DNS whoami");
+        let u = udp_check_routed(&s.nodemaven, Duration::from_secs(20));
+        if u.ok {
+            let ip = u.exit_ip.clone().unwrap_or_default();
+            log::ok(format!(
+                "UDP relay works, exit IP {ip} ({})",
+                u.detail.clone().unwrap_or_default()
+            ));
+            match &tcp_exit {
+                Some(t) if *t == ip => {
+                    log::ok(
+                        "UDP exit matches the TCP exit — WebRTC rides the same residential peer",
+                    );
+                }
+                Some(t) => {
+                    log::warn(format!(
+                        "UDP exit {ip} DIFFERS from the TCP exit {t}: the residential UDP peer \
+                         is not the TCP peer (sticky substitution or a separate UDP pool)"
+                    ));
+                    let geo = nm_check_routed_with_target(
+                        &s.nodemaven.username,
+                        &s.nodemaven.password,
+                        &s.nodemaven.host,
+                        s.nodemaven.port,
+                        Duration::from_secs(25),
+                        &format!("https://ipinfo.io/{ip}/json"),
+                    );
+                    if geo.ok {
+                        log::info(format!(
+                            "    UDP exit geo: {ip} — {}",
+                            geo.detail.clone().unwrap_or_default()
+                        ));
+                        let want = s.nodemaven.location.country.to_uppercase();
+                        if let Some(d) = &geo.detail {
+                            if !d.is_empty() && !d.starts_with(&want) {
+                                log::warn(format!(
+                                    "    the UDP exit is NOT in {} — WebRTC would show a \
+                                     different country",
+                                    s.nodemaven.location_label
+                                ));
+                                ok = false;
+                            }
+                        }
+                    }
+                }
+                None => {}
+            }
+        } else {
+            log::error(format!(
+                "UDP relay: {} [{:?}]",
+                u.detail.clone().unwrap_or_default(),
+                u.kind
+            ));
+            if let Some(hint) = u.hint() {
+                log::info(format!("    {hint}"));
             }
             ok = false;
         }
@@ -733,7 +805,7 @@ fn setup(mut a: SetupArgs) -> Result<i32> {
     let mut verified = true;
     if !a.no_verify {
         log::step("verifying (before the profile is written)");
-        verified = verify(&s, a.wg.timeout, a.wg.no_wg_check, true, true);
+        verified = verify(&s, a.wg.timeout, a.wg.no_wg_check, true, true, true);
     }
     if let Some(conf) = &s.conf_path {
         let path = PathBuf::from(conf);
@@ -1568,7 +1640,7 @@ fn relay(a: RelayArgs) -> Result<i32> {
     }
     if !a.wg.no_wg_check {
         std::thread::sleep(Duration::from_secs(1));
-        verify(&s, a.wg.timeout, false, true, true);
+        verify(&s, a.wg.timeout, false, true, true, true);
     }
     Ok(0)
 }
@@ -1577,7 +1649,7 @@ fn verify_cmd(a: VerifyArgs) -> Result<i32> {
     let dir = state::expand_tilde(&a.common.state_dir);
     let s = state::load(&dir)?;
     // A shim that is not installed, not loaded or not bound is the most common
-    // reason [1/3] fails. Bring it up here instead of printing a hint the user
+    // reason [1/4] fails. Bring it up here instead of printing a hint the user
     // has to turn into a second command.
     crate::service::ensure(&dir)?;
     // Talking to a shim built from older code is the single most confusing
@@ -1587,7 +1659,14 @@ fn verify_cmd(a: VerifyArgs) -> Result<i32> {
         return Ok(if tcp_liveness(&s, a.wg.timeout) { 0 } else { 2 });
     }
     Ok(
-        if verify(&s, a.wg.timeout, a.wg.no_wg_check, a.no_proxy_check, false) {
+        if verify(
+            &s,
+            a.wg.timeout,
+            a.wg.no_wg_check,
+            a.no_proxy_check,
+            a.no_udp_check,
+            false,
+        ) {
             0
         } else {
             2
@@ -2112,6 +2191,55 @@ pub fn nm_check_routed_with_target(
     }
     log::info("  route: direct to NodeMaven (bootstrap path — no usable Surge listener)");
     nodemaven::check_with_target(username, password, host, port, timeout, url)
+}
+
+/// Slice 51: the UDP-relay probe never dials the gateway directly while the
+/// chain is up — the TCP control connection rides the same CONNECT forwarder
+/// as nm_check_routed (Surge → Mullvad → gate). The UDP datagrams to the
+/// returned BND address ride the VIF (FINAL,Mullvad) when Enhanced Mode is
+/// ON, so both halves share the Mullvad exit and a source-IP association
+/// check at the gateway holds. A definitive gateway answer (Ok/Refused/Auth)
+/// is final; a transport failure falls back to the labeled bootstrap dial,
+/// which prefers the pinned [Host] IPs over the local resolver.
+fn udp_check_routed(nm: &state::NodeMavenState, timeout: Duration) -> crate::net::udp::UdpResult {
+    use crate::net::udp::{self, UdpKind};
+    if let Some(upstream) = surge_listener() {
+        match crate::net::ConnectForwarder::spawn(upstream, &format!("{}:{}", nm.host, nm.port)) {
+            Ok(fwd) => {
+                log::info(format!(
+                    "  route: UDP ASSOCIATE through Surge ({upstream}) → Mullvad; datagrams \
+                     ride the VIF in Enhanced Mode"
+                ));
+                let res = udp::check(
+                    &nm.username,
+                    &nm.password,
+                    "127.0.0.1",
+                    fwd.port(),
+                    &[],
+                    timeout,
+                );
+                match res.kind {
+                    UdpKind::Ok | UdpKind::Refused | UdpKind::Auth => return res,
+                    _ => log::warn(format!(
+                        "  through the tunnel: {} — retrying directly (bootstrap path)",
+                        res.detail.clone().unwrap_or_default()
+                    )),
+                }
+            }
+            Err(e) => log::warn(format!(
+                "  cannot start the CONNECT forwarder through Surge: {e}"
+            )),
+        }
+    }
+    log::info("  route: direct to NodeMaven (bootstrap path — no usable Surge listener)");
+    udp::check(
+        &nm.username,
+        &nm.password,
+        &nm.host,
+        nm.port,
+        &nm.host_ips,
+        timeout,
+    )
 }
 
 /// The GUI only. Mullvad's root LaunchDaemon survives quitting the app and

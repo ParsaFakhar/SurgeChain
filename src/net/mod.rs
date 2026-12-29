@@ -23,6 +23,7 @@ use std::time::Duration;
 use crate::{Error, Result, VERSION};
 
 pub mod health;
+pub mod udp;
 
 /// Python `http_json(..., timeout=30.0)`.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
