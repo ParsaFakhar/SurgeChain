@@ -556,14 +556,14 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     tests/nm_route.rs. Live UDP-relay behavior (dashboard toggle, source
     validation, Enhanced-Mode datagram path) is macOS-only (TEST_PLAN,
     slice 53).
-52. TODO (run 33; RESEARCH DONE run 36 — findings in Notes, rows pending)
-    — TLS-fingerprint research write-up (ips.al/tls "linux/android" on
-    macOS): the site's OS guess is TCP JA4T, not TLS; a residential SOCKS5
-    exit's TCP fingerprint replaces the client's (confirmed); the TLS
-    ClientHello passes end-to-end unchanged (keep MITM off); no macOS-TCP
-    lever exists with a residential exit. Deliver: SOURCES rows + RUNBOOK
-    §13 guidance; NO code change (no feasible lever). Files:
-    HANDOFF/SOURCES.md, RUNBOOK.md.
+52. IN PROGRESS (run 36; RESEARCH DONE — findings in Notes) — TLS-
+    fingerprint research write-up (ips.al/tls "linux/android" on macOS):
+    the site's OS guess is TCP JA4T, not TLS; a residential SOCKS5 exit's
+    TCP fingerprint replaces the client's (confirmed); the TLS ClientHello
+    passes end-to-end unchanged (keep MITM off); no macOS-TCP lever exists
+    with a residential exit. Deliver: SOURCES rows + RUNBOOK §13 guidance;
+    NO code change (no feasible lever). Files: HANDOFF/SOURCES.md,
+    RUNBOOK.md, HANDOFF/STATE.md.
 53. TODO (run 33) — final write-up, last slice: RUNBOOK + TEST_PLAN
     run-33 steps, CHANGELOG, SOURCES audit row, FINAL.md rewrite, STATE.
     Deliverable: docs + exact macOS commands (no Linux binary hand-off).
