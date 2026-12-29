@@ -1,8 +1,23 @@
-# STATE — Run 33
+# STATE — Run 34
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
+
+## Session-start audit (run 34)
+
+- Last `done:` = ba68562 (slice 49). Unchecked range ba68562..HEAD =
+  dc7bafe (slice-50 declaration, STATE-only) + b58a20e (user). HANDOFF-only
+  → nothing to repair; no code changed since slice 49.
+- User commit b58a20e says "adding notes to LAST_RUN" but the diff EMPTIES
+  LAST_RUN.md (0 bytes now; -16 lines). The removed text is exactly the
+  run-33 demands already sliced as 49–53 (UK leak results, keep WebRTC ON,
+  ips.al/tls fingerprint research). No NEW demands. LAST_RUN treated as
+  user-owned: not edited, not restored (same handling as run 29).
+- NEXT ACTION from dc7bafe's "next:": read dns_fallback wiring, implement
+  the slice-50 rendering (fix design (a)–(e) below).
+- Baseline checks this run: see "How to check" (run-34 row added when the
+  checks finish).
 
 ## Session-start audit (run 33)
 
@@ -446,7 +461,7 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     pin); 10.64.0.1 egresses at the Mullvad relay (Norway); sticky-peer
     substitution explains "different UK IP"; browser DoH is the probable
     "USA". Files: HANDOFF/SOURCES.md, HANDOFF/STATE.md.
-50. IN PROGRESS (run 33) — implement the slice-49 fix design (a)–(e): managed
+50. IN PROGRESS (run 33→34) — implement the slice-49 fix design (a)–(e): managed
     [General] leak-guard keys, PROTOCOL,DOH rule, [Host] gate pin at
     render time, --no-leak-guard opt-out persisted in state/config.
     Files: src/surge/mod.rs, src/state.rs, src/config.rs, src/cli.rs,
@@ -472,8 +487,9 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 50: implement the leak-guard profile changes (fix design (a)–(e)
-in Notes) with tests. Outstanding USER actions from run 32 remain: macOS
+Slice 50: read the dns_fallback wiring (state/config/cli/surge/commands),
+then implement the leak-guard rendering (fix design (a)–(e) in Notes)
+with tests. Outstanding USER actions from run 32 remain: macOS
 build + TEST_PLAN A–L, RUNBOOK §12b checklist, credential rotation +
 history purge (35ca652). NEW user action found this run: NodeMaven
 dashboard → Residential & Mobile → Proxy Setup → Authentication →
@@ -488,6 +504,9 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
+Run 34: fresh sandbox — cc + pgrep present, 8 GB RAM / 4 cores; rustup
+stable installing at audit time; baseline results recorded with the
+slice-50 checks. Unchecked range HANDOFF-only (no code to repair).
 Run 33: fresh sandbox — toolchain installed via rustup (stable 1.101.0);
 cc + pgrep present; 8 GB RAM / 4 cores; baseline green on the unchecked
 tree (build OK, 341/0, clippy/fmt clean) BEFORE any change.
