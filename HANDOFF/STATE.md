@@ -308,21 +308,33 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     flag, evict too, dead explicit proxy alone, locations from cache /
     keeps API error without cache). Live route-switching is macOS/live
     API only (TEST_PLAN).
-44. IN PROGRESS (run 30; files: src/relay.rs, src/commands/mod.rs,
-    unit tests in relay.rs) — Mullvad server rotation: pick ANOTHER
-    server in the SAME location (e.g. a different Norway/Oslo relay),
-    with an optional country/location change (already exists:
-    --mullvad-location). Design in NEXT ACTION: pick_relay_avoiding +
-    relay() passes the current hostname; explicit hostname wins;
-    empty-after-exclusion pool widens to the country, single-relay
-    country keeps the current one with a warning. Reuses the relay
-    plumbing + cache (api_relays already in relay()).
+44. DONE (run 30; 330 tests green (+12), clippy/fmt clean) — Mullvad server
+    rotation (user: "rotating on Norway/Oslo on another server, or … an
+    argument to even change the country"): pick_relay_avoiding(data, want,
+    rng, avoid) in src/relay.rs; pick_relay = no-avoid wrapper (setup
+    unchanged). relay() passes the current hostname: a bare `surgechain
+    relay` lands on ANOTHER server in the SAME location; an explicit
+    hostname request wins over avoidance; a single-relay location widens
+    to the same COUNTRY (loud warning); a single-relay country keeps the
+    current server (warning, rotation impossible). Country/city change =
+    existing --mullvad-location. relay() also gained the same outer cache
+    catch as locations: an explicit --api-proxy that is down no longer
+    blocks rotation when the cache knows the relays. cli.rs help updated.
+    Tests: 7 unit (both rotation directions, case-insensitive avoid,
+    explicit hostname wins, country widen, single-relay country keeps,
+    any-pool avoids, no-avoid parity) + 5 offline binary in tests/relay.rs
+    (bare relay rotates + alternates from cache, explicit current hostname
+    honored, country change, single-relay location widens, no-cache keeps
+    the API error + state untouched). Files: src/relay.rs,
+    src/commands/mod.rs, src/cli.rs, tests/relay.rs.
 45. TODO — NodeMaven only through Mullvad (user demand): audit every direct
     NodeMaven dial (setup preflight, verify [3/3], rotate post-check,
-    doctor, trusted DoH); route through the tunnel/Surge listener when it
-    is up; document the bootstrap exception (first setup has no tunnel).
-    Research feasibility (proxy chaining) first. Files: src/commands/mod.rs,
-    src/nodemaven/mod.rs, possibly src/net, tests + RUNBOOK.
+    config init, doctor/trusted DoH); route through Surge's 6152 listener
+    (which exits via Mullvad) when it is up; document the bootstrap
+    exception (first setup has no tunnel). Research DONE (reqwest#2947:
+    one proxy per client, no chaining → hand-built CONNECT forwarder).
+    Design in NEXT ACTION. Files: src/net/mod.rs, src/commands/mod.rs,
+    src/nodemaven/mod.rs, tests + RUNBOOK.
 46. TODO — research + Surge settings checklist: DNS timeout 10.64.0.1:53 /
     near-zero throughput under Chrome load (TCP head-of-line blocking +
     hotspot NAT64/DNS64 hijack evidence); a concrete Surge app ON/OFF/values
@@ -333,21 +345,27 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Implement slice 44 (Mullvad rotation on ANOTHER server). Design:
-src/relay.rs gains pick_relay_avoiding(data, want, rng, avoid:
-Option<&str>); pick_relay becomes a wrapper (avoid=None, setup unchanged).
-relay() passes avoid=Some(s.relay.hostname). Rules: an explicit hostname
-request wins over avoidance (user asked for that exact server); after
-excluding the current hostname, an empty location pool widens to the same
-COUNTRY with a loud warning; a country with only that one active relay
-keeps it with a warning (rotation impossible, honest). Country/location
-change already exists: --mullvad-location. Unit tests with the injected
-RNG (different server same location, explicit hostname honored, widen to
-country, single-relay country keeps, any-pool avoids too). Then full
-checks, done commit. Then 45 (NodeMaven only through Mullvad), 46
-(research + Surge checklist), 47 (final write-up). Outstanding USER
-actions: TEST_PLAN I/J/K + the new run-27 steps; credential rotation +
-history purge (security).
+Implement slice 45 (NodeMaven only through Mullvad). Research DONE
+(SOURCES row pending): reqwest supports ONE proxy per client, no chaining
+(seanmonstar/reqwest#2947, open) → build a local CONNECT forwarder in
+src/net/mod.rs (TcpListener → HTTP CONNECT via Surge 6152 → pipe), point
+the existing socks5h check at it. Plan: (1) net::ConnectForwarder (spawn,
+stop-on-drop, 2xx-only, transport errors surface to reqwest); (2)
+commands::nm_check_routed: Surge 6152 up → check through the forwarder
+(rides Mullvad with the surgechain profile active), Auth/Ok results are
+final, transport failure or listener down → DIRECT dial labeled as the
+bootstrap path; wire all four callers (setup preflight ~472, verify [3/3]
+~261 (relabel "direct, not through the tunnel"), rotate ~1345, config
+init ~2066); (3) trusted_doh_view: Surge 6152 first (plain HTTP proxy, no
+forwarder needed), then NodeMaven, then direct; (4) api_relays +
+api_client route order direct → Surge (when up) → NodeMaven, so the API
+never dials NodeMaven directly while the chain is up; NodeMaven fallback
+labeled bootstrap. Tests: forwarder against the tests/socks5.rs fake
+SOCKS5 server behind a fake CONNECT proxy (ok + CONNECT-refused),
+offline. Document the bootstrap exception (first setup has no tunnel) in
+RUNBOOK (slice 47). Then 46 (research + Surge checklist), 47 (final
+write-up). Outstanding USER actions: TEST_PLAN I/J/K + the new run-27
+steps; credential rotation + history purge (security).
 
 ## How to check (fresh sandbox)
 
@@ -359,7 +377,8 @@ cargo build --release && cargo test --release && cargo clippy --all-targets -- -
 ```
 Run 30: fresh sandbox — toolchain installed via rustup (stable 1.101.0);
 baseline green on the unchecked tree (318/0, clippy/fmt clean) before any
-change; slice 43 done commit landed. Run 29: fresh sandbox — toolchain
+change; slice 43 done commit landed. Slice 44 landed: 330/0 (+12),
+clippy/fmt clean (one rustfmt-only fix commit on the new tests). Run 29: fresh sandbox — toolchain
 installed via rustup (stable 1.101.0); baseline green on the unchecked
 tree (306/0, clippy/fmt clean) before any change. Run 28: fresh sandbox — toolchain reinstalled via rustup (stable
 1.101.0); baseline green on the unchecked tree (296/0, clippy/fmt clean)
@@ -382,6 +401,14 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
 ## Notes
 
+- Run 30, slice-45 research (confirmed): reqwest attaches ONE proxy per
+  client and cannot chain them (seanmonstar/reqwest#2947, still open).
+  SOCKS5-over-HTTP-CONNECT chaining must be built by hand: a local
+  TcpListener that, per connection, sends `CONNECT host:port` to Surge's
+  6152 listener and pipes bytes on a 2xx. The data plane already chains
+  correctly (Surge NodeMaven underlying-proxy=Mullvad); only the tool's
+  OWN probes dial NodeMaven directly. Record the row in SOURCES.md with
+  the slice-45 commit.
 - Run 30: the cut-off pattern again — run 29's chat claimed "318/0, marking
   DONE" but no done commit exists; the CODE was pushed (wip), so only the
   verification + STATE update were lost. Re-ran all checks here before
