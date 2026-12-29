@@ -390,32 +390,30 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     (keep block-quic, rotate relay, reduce parallel load, --dns-fallback
     trade-off), 12b app ON/OFF/values table incl. the DNS section, 12c
     hotspot immunity (socks5h + tunnel DNS + relay-by-IP).
-47. IN PROGRESS (run 32; files: RUNBOOK.md, HANDOFF/TEST_PLAN.md,
-    CHANGELOG.md, HANDOFF/SOURCES.md, HANDOFF/FINAL.md, HANDOFF/STATE.md)
-    — final write-up (last slice): RUNBOOK (slice-45 routing + bootstrap
-    exception) + TEST_PLAN (new step L: live routed check, Auth-final,
-    fallback labels, profile-corruption recovery rehearsal) + CHANGELOG
-    runs 26–32 + SOURCES rows + FINAL.md + STATE; exact commands in the
-    chat reply. NO binary deliverable (user builds on macOS).
+47. DONE (run 32; final write-up, last slice) — RUNBOOK §10a route order
+    + new sample output, §10e DoH Surge-first, §11b automatic day-to-day
+    routing + verify [3/3] label, new §10f NodeMaven-only-through-Mullvad
+    + bootstrap exception (c28160e); TEST_PLAN run-32 header (341) +
+    step L (live routed check, Auth-final, bootstrap/transport labels,
+    Surge-first doctor/devices routes, corrupt-profile recovery
+    rehearsal) + unverified items (2b92bba); CHANGELOG runs 26–32
+    (351c424); SOURCES run-32 final audit row (e8090d0); FINAL.md
+    rewritten for runs 26–32 (1038ef8); STATE (this commit). Checks
+    green on the final tree: build OK, 341/0, clippy/fmt clean; no code
+    changed since slice 45. NO binary deliverable (user builds on
+    macOS); exact commands in the chat reply. PROJECT COMPLETE.
 
 ## NEXT ACTION
 
-Slice 47 (final write-up, last slice): (1) RUNBOOK — document the
-slice-45 routing change where the API/NodeMaven routes are described
-(§10/§11b): Surge-first while the chain is up, the labeled direct
-bootstrap exception (first setup has no tunnel), verify [3/3] new label;
-cross-reference §12. (2) TEST_PLAN — run-32 header (341 tests) + new
-step L: live routed NodeMaven check through Surge (ok + Auth-final +
-transport-fallback labels), doctor --network Surge/NodeMaven-via-Mullvad
-routes, and the profile-corruption recovery rehearsal (relay/doctor
---fix rebuilds from the newest clean .bak-*). (3) CHANGELOG runs 26–32
-section. (4) SOURCES run-32 final row. (5) FINAL.md rewritten for runs
-26–32 (changelog, root causes, assumptions, problems, sources, untested).
-(6) STATE slice 47 DONE + PROJECT COMPLETE. Checks green on the final
-tree; docs-only commits after. NO binary deliverable (user builds on
-macOS); exact commands in the chat reply. Outstanding USER actions:
-TEST_PLAN I/J/K/L + the run-27 steps; credential rotation + history
-purge (security).
+NONE — all slices (1–47) DONE; PROJECT COMPLETE (run 32). The exact
+pull/build/install/run commands are in the final chat reply. Outstanding
+USER actions: (1) build on macOS + run TEST_PLAN A–L (especially L: the
+live routed NodeMaven check, Auth-final, bootstrap labels, and the
+corrupt-profile recovery rehearsal — the field profile is still corrupt
+until the next relay/doctor --fix recovers it); (2) apply the RUNBOOK
+§12b Surge settings checklist; (3) SECURITY: rotate the Mullvad account
++ NodeMaven password exposed in public history (35ca652), then purge
+with git filter-repo/BFG (agent forbidden from rewriting history).
 
 ## How to check (fresh sandbox)
 
