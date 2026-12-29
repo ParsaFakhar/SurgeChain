@@ -256,9 +256,9 @@ fn verify(s: &State, timeout: f64, no_wg_check: bool, no_proxy_check: bool, quic
         }
     }
     if !quick && !no_proxy_check {
-        log::info("  [3/3] NodeMaven credentials (direct, not through the tunnel)");
+        log::info("  [3/3] NodeMaven credentials (through Mullvad when Surge is up)");
         let nm = &s.nodemaven;
-        let res = nodemaven::check(
+        let res = nm_check_routed(
             &nm.username,
             &nm.password,
             &nm.host,
@@ -469,7 +469,7 @@ fn setup(mut a: SetupArgs) -> Result<i32> {
     log::info(format!("  NodeMaven username: {username}"));
     if !a.nm.no_proxy_check && !a.dry_run {
         log::step("checking NodeMaven credentials (before the device is registered)");
-        let res = nodemaven::check(
+        let res = nm_check_routed(
             &username,
             &nm_pass,
             &a.nm.nm_host,
@@ -830,10 +830,12 @@ fn print_network_layers() -> (crate::net::health::Resolved, bool) {
 }
 
 /// The trusted view of api.mullvad.net: what a DoH resolver says, asked
-/// through NodeMaven when credentials exist (socks5h — it resolves remotely,
-/// so a poisoned LOCAL resolver cannot lie to it) and directly otherwise.
+/// through Surge's listener first (while the chain is up it exits via
+/// Mullvad — no direct NodeMaven dial), then NodeMaven when credentials
+/// exist (socks5h — it resolves remotely, so a poisoned LOCAL resolver
+/// cannot lie to it; the bootstrap path), and directly otherwise.
 struct TrustedView {
-    /// "NodeMaven" or "direct" — where the answer came from.
+    /// "Surge (Mullvad)", "NodeMaven" or "direct" — where the answer came from.
     via: &'static str,
     addrs: Vec<IpAddr>,
     ttl: Option<u32>,
@@ -859,6 +861,24 @@ fn doh_pair(
 
 fn trusted_doh_view(cfg: &config::Config) -> TrustedView {
     let mut note: Option<String> = None;
+    // Surge first: a plain HTTP proxy is all DoH needs (reqwest does the
+    // CONNECT itself), and while the chain runs this route rides Mullvad.
+    if let Some(sproxy) = surge_http_proxy() {
+        match doh_pair(Some(&sproxy)) {
+            Ok((a, aaaa)) => {
+                let mut addrs = a.addrs.clone();
+                addrs.extend(aaaa.addrs.clone());
+                return TrustedView {
+                    via: "Surge (Mullvad)",
+                    addrs,
+                    ttl: a.ttl.or(aaaa.ttl),
+                    error: None,
+                    note: None,
+                };
+            }
+            Err(e) => note = Some(format!("through Surge: {e}")),
+        }
+    }
     if let (Some(base), Some(pass)) = (cfg.nm_user.clone(), cfg.nm_pass.clone()) {
         if let Ok(url) = nm_proxy_url(
             &base,
@@ -878,7 +898,13 @@ fn trusted_doh_view(cfg: &config::Config) -> TrustedView {
                         note: None,
                     };
                 }
-                Err(e) => note = Some(format!("through NodeMaven: {e}")),
+                Err(e) => {
+                    let m = format!("through NodeMaven: {e}");
+                    note = Some(match note {
+                        Some(n) => format!("{n}; {m}"),
+                        None => m,
+                    });
+                }
             }
         }
     }
@@ -1027,7 +1053,7 @@ fn deep_probe(cfg: &config::Config, api: &crate::net::health::Resolved) {
         )),
     }
     if let Some(n) = &trusted.note {
-        log::info(format!("  (the first trusted route failed: {n})"));
+        log::info(format!("  (earlier trusted route(s) failed: {n})"));
     }
 
     // Candidates: the system's addresses and any trusted address the system
@@ -1188,11 +1214,29 @@ fn api_paths(dir: &std::path::Path, api_proxy: Option<&str>, account: Option<&st
     ));
 
     let mut routes: Vec<(String, Option<String>)> = vec![("direct".into(), None)];
+    // While the chain is up, Surge's listener exits via Mullvad: probe it,
+    // and NodeMaven BEHIND it (the CONNECT forwarder) — the route the data
+    // plane actually uses. The forwarder must outlive the probe loop.
+    let surge_fwd = surge_listener().and_then(|up| {
+        crate::net::ConnectForwarder::spawn(
+            up,
+            &format!("{}:{}", crate::NODEMAVEN_HOST, crate::NODEMAVEN_SOCKS_PORT),
+        )
+        .ok()
+    });
+    if let Some(sp) = surge_http_proxy() {
+        routes.push(("Surge 6152 (via Mullvad)".into(), Some(sp)));
+    }
     if let (Some(base), Some(pass)) = (cfg.nm_user.clone(), cfg.nm_pass.clone()) {
         let host = crate::NODEMAVEN_HOST;
         let port = crate::NODEMAVEN_SOCKS_PORT;
+        if let Some(fwd) = &surge_fwd {
+            if let Ok(url) = nm_proxy_url(&base, &pass, "127.0.0.1", fwd.port()) {
+                routes.push(("NodeMaven via Mullvad".into(), Some(url)));
+            }
+        }
         if let Ok(url) = nm_proxy_url(&base, &pass, host, port) {
-            routes.push(("NodeMaven, base login".into(), Some(url)));
+            routes.push(("NodeMaven direct (bootstrap)".into(), Some(url)));
         }
         if let Some(location) = cfg.location.clone() {
             if let Ok(loc) = nodemaven::parse_location(&location) {
@@ -1210,7 +1254,7 @@ fn api_paths(dir: &std::path::Path, api_proxy: Option<&str>, account: Option<&st
                 };
                 if let Ok(full) = nodemaven::build_username(&base, &loc, &opts) {
                     if let Ok(url) = nm_proxy_url(&full, &pass, host, port) {
-                        routes.push(("NodeMaven, targeted login".into(), Some(url)));
+                        routes.push(("NodeMaven direct, targeted".into(), Some(url)));
                     }
                 }
             }
@@ -1342,7 +1386,7 @@ fn rotate(a: RotateArgs) -> Result<i32> {
     }
     if !a.nm.no_proxy_check {
         let nm = &s.nodemaven;
-        let res = nodemaven::check(
+        let res = nm_check_routed(
             &nm.username,
             &nm.password,
             &nm.host,
@@ -1365,7 +1409,7 @@ fn rotate(a: RotateArgs) -> Result<i32> {
 fn relay(a: RelayArgs) -> Result<i32> {
     let dir = state::expand_tilde(&a.common.state_dir);
     let mut s = state::load(&dir)?;
-    // Same routes as setup (direct → NodeMaven from state → Surge), with the
+    // Same routes as setup (direct → Surge → NodeMaven from state), with the
     // cached list as the offline fallback: switching relay must not need a
     // reachable API when the cache already knows the relays.
     let nm_proxy = nm_proxy_url(
@@ -1533,7 +1577,7 @@ fn evict(a: EvictArgs) -> Result<i32> {
 
 fn locations(a: LocationsArgs) -> Result<i32> {
     let dir = state::expand_tilde(&a.common.state_dir);
-    // Same routes as setup/relay (direct → NodeMaven → Surge 6152) with the
+    // Same routes as setup/relay (direct → Surge 6152 → NodeMaven) with the
     // cached list as the offline fallback. The outer cache catch also covers
     // an explicit --api-proxy that is down: api_relays honors that route
     // alone, but listing locations may still answer from the cache.
@@ -1700,10 +1744,11 @@ fn probe_route(account: Option<&str>, proxy: Option<&str>) -> Result<()> {
 }
 
 /// A client for the SMALL API calls (`devices`, `evict`): the first route
-/// whose cheap probe answers — direct → NodeMaven (saved credentials) →
-/// Surge's HTTP listener. An explicit --api-proxy is honored alone, exactly
-/// like api_relays. Field report 2026-12-28: `devices` dialed direct only
-/// and died on a filtered network although setup had a working route.
+/// whose cheap probe answers — direct → Surge's HTTP listener (via Mullvad
+/// while the chain is up) → NodeMaven directly (saved credentials; the
+/// bootstrap path, labeled). An explicit --api-proxy is honored alone,
+/// exactly like api_relays. Field report 2026-12-28: `devices` dialed direct
+/// only and died on a filtered network although setup had a working route.
 fn api_client(dir: &Path, account: Option<&str>, api_proxy: Option<&str>) -> Result<Mullvad> {
     if api_proxy.is_some() {
         return Mullvad::with_defaults(account, api_proxy);
@@ -1718,19 +1763,9 @@ fn api_client(dir: &Path, account: Option<&str>, api_proxy: Option<&str>) -> Res
         "  api.mullvad.net is unreachable directly: {direct_err}"
     ));
     let mut last_err = direct_err;
-    if let Some(proxy) = nm_proxy_from_dir(dir) {
-        log::info("  retrying the API through NodeMaven (the credentials setup saved)");
-        match probe_route(account, Some(&proxy)) {
-            Ok(()) => {
-                log::ok("  api.mullvad.net reachable through NodeMaven");
-                return Mullvad::with_defaults(account, Some(&proxy));
-            }
-            Err(e) => last_err = e,
-        }
-    }
     if let Some(sproxy) = surge_http_proxy() {
         log::info(format!(
-            "  Surge's HTTP proxy answers on {sproxy} - trying it"
+            "  Surge's HTTP proxy answers on {sproxy} - trying it (exits via Mullvad)"
         ));
         match probe_route(account, Some(&sproxy)) {
             Ok(()) => {
@@ -1740,19 +1775,33 @@ fn api_client(dir: &Path, account: Option<&str>, api_proxy: Option<&str>) -> Res
             Err(e) => last_err = e,
         }
     }
+    if let Some(proxy) = nm_proxy_from_dir(dir) {
+        log::info(
+            "  retrying the API through NodeMaven directly (bootstrap path: \
+             no usable Surge listener; the credentials setup saved)",
+        );
+        match probe_route(account, Some(&proxy)) {
+            Ok(()) => {
+                log::ok("  api.mullvad.net reachable through NodeMaven");
+                return Mullvad::with_defaults(account, Some(&proxy));
+            }
+            Err(e) => last_err = e,
+        }
+    }
     api_path_hint();
     Err(Error::with_source(
-        "the Mullvad API is unreachable on every route (direct, NodeMaven, \
-         Surge 6152); `surgechain doctor --network` shows each one",
+        "the Mullvad API is unreachable on every route (direct, Surge 6152, \
+         NodeMaven); `surgechain doctor --network` shows each one",
         last_err,
     ))
 }
 
 /// Relay list + the API client that fetched it, through the first route that
-/// answers: direct → NodeMaven → Surge's HTTP listener. The raw response is
-/// cached in the state dir on success; when every route fails, the cache
-/// (relays change rarely) keeps setup/relay usable. The returned client is
-/// the one device registration should use.
+/// answers: direct → Surge's HTTP listener (exits via Mullvad while the chain
+/// is up) → NodeMaven directly (the bootstrap path: the first setup has no
+/// tunnel yet). The raw response is cached in the state dir on success; when
+/// every route fails, the cache (relays change rarely) keeps setup/relay
+/// usable. The returned client is the one device registration should use.
 fn api_relays(
     dir: &Path,
     account: Option<&str>,
@@ -1771,74 +1820,67 @@ fn api_relays(
     if !direct_err.is_network() || api_proxy.is_some() {
         return Err(direct_err);
     }
-    // Hostile network: every API call fails, and the chain cannot be built
-    // without relays. NodeMaven is the one path this tool already trusts, so
-    // try it once, automatically.
+    // Hostile network: every direct API call fails, and the chain cannot be
+    // built without relays.
     log::warn(format!(
         "  api.mullvad.net is unreachable directly: {direct_err}"
     ));
-    let Some(proxy) = nm_proxy else {
-        return relay_cache_or_err(dir, account, None, direct_err);
-    };
-    log::info("  retrying the API through NodeMaven (it sees the hostname,");
-    log::info("  not the TLS contents)");
-    let mv2 = Mullvad::with_defaults(account, Some(proxy))?;
-    let e2 = match mv2.relays_raw() {
-        Ok(raw) => {
-            log::ok("  api.mullvad.net reachable through NodeMaven");
-            let d = mullvad::parse_relay_list(&raw)?;
-            save_relay_cache(dir, &raw);
-            return Ok((mv2, d));
+    let mut last_err = direct_err;
+    // Surge first while the chain is up: its listener (127.0.0.1:6152) exits
+    // through Mullvad, so the API never needs a direct NodeMaven dial.
+    let sproxy = surge_http_proxy();
+    if let Some(sp) = &sproxy {
+        log::info(format!(
+            "  Surge's HTTP proxy answers on {sp} - trying it (exits via Mullvad)"
+        ));
+        let mv2 = Mullvad::new(account, Some(sp), Duration::from_secs(20))?;
+        match mv2.relays_raw() {
+            Ok(raw) => {
+                log::ok("  api.mullvad.net reachable through Surge's proxy");
+                let d = mullvad::parse_relay_list(&raw)?;
+                save_relay_cache(dir, &raw);
+                return Ok((mv2, d));
+            }
+            Err(e) => last_err = e,
         }
-        Err(e) => e,
-    };
-    // Third route, and the only one that works while the chain is already up:
-    // Surge's own HTTP listener (127.0.0.1:6152) exits through Mullvad, so the
-    // API is reachable even when the ISP filters it directly.
-    let Some(sproxy) = surge_http_proxy() else {
-        return relay_cache_or_err(
-            dir,
-            account,
-            Some(proxy),
-            Error::with_source(
-                "the Mullvad API is unreachable directly and through \
-                 NodeMaven (the NodeMaven pair is checked before this \
-                 point, so a wrong password would have stopped setup \
-                 already). `surgechain doctor --network` shows every route",
-                e2,
-            ),
-        );
-    };
-    log::info(format!(
-        "  Surge's HTTP proxy answers on {sproxy} - trying it"
-    ));
-    let mv3 = Mullvad::new(account, Some(&sproxy), Duration::from_secs(20))?;
-    match mv3.relays_raw() {
-        Ok(raw) => {
-            log::ok("  api.mullvad.net reachable through Surge's proxy");
-            let d = mullvad::parse_relay_list(&raw)?;
-            save_relay_cache(dir, &raw);
-            Ok((mv3, d))
-        }
-        Err(e3) => relay_cache_or_err(
-            dir,
-            account,
-            Some(proxy),
-            Error::with_source(
-                format!(
-                    "the Mullvad API is unreachable on every route \
-                     (direct, NodeMaven, Surge 6152): {e3}"
-                ),
-                e2,
-            ),
-        ),
     }
+    // Bootstrap: no usable Surge listener (first setup has no tunnel yet).
+    // NodeMaven directly is the one path this tool already trusts — it sees
+    // the hostname, not the TLS contents.
+    if let Some(proxy) = nm_proxy {
+        log::info(
+            "  retrying the API through NodeMaven directly (bootstrap path: \
+             no usable Surge listener; it sees the hostname, not the TLS contents)",
+        );
+        let mv3 = Mullvad::with_defaults(account, Some(proxy))?;
+        match mv3.relays_raw() {
+            Ok(raw) => {
+                log::ok("  api.mullvad.net reachable through NodeMaven");
+                let d = mullvad::parse_relay_list(&raw)?;
+                save_relay_cache(dir, &raw);
+                return Ok((mv3, d));
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    relay_cache_or_err(
+        dir,
+        account,
+        sproxy.as_deref().or(nm_proxy),
+        Error::with_source(
+            "the Mullvad API is unreachable on every route tried (direct, \
+             Surge 6152, NodeMaven; the NodeMaven pair is checked before this \
+             point, so a wrong password would have stopped setup already). \
+             `surgechain doctor --network` shows every route",
+            last_err,
+        ),
+    )
 }
 
 /// Last resort when every API route failed: the cached relay list. The
 /// registration client prefers the route most likely to pass small requests
-/// (NodeMaven) over the filtered direct one — the 750 KB list timing out
-/// does not mean a 1 KB auth POST will.
+/// (Surge while the chain is up, else NodeMaven) over the filtered direct
+/// one — the 750 KB list timing out does not mean a 1 KB auth POST will.
 fn relay_cache_or_err(
     dir: &Path,
     account: Option<&str>,
@@ -1892,15 +1934,60 @@ fn api_path_hint() {
     log::info("   with a state.json already on disk, `surgechain verify` needs none of it)");
 }
 
-/// Surge Mac's HTTP listener (127.0.0.1:6152 by default) if it is up. Only
-/// used as a last resort for the API: while the chain runs, that listener is
-/// already inside it.
-fn surge_http_proxy() -> Option<String> {
+/// Surge Mac's HTTP listener (127.0.0.1:6152 by default) if it answers.
+/// While the chain runs, that listener is already inside it: traffic sent
+/// here exits via Mullvad (the profile's FINAL rule).
+fn surge_listener() -> Option<SocketAddr> {
     const ADDR: &str = "127.0.0.1:6152";
     let sa: SocketAddr = ADDR.parse().ok()?;
     std::net::TcpStream::connect_timeout(&sa, Duration::from_millis(300))
         .ok()
-        .map(|_| format!("http://{ADDR}"))
+        .map(|_| sa)
+}
+
+/// The same listener as an HTTP proxy URL for reqwest.
+fn surge_http_proxy() -> Option<String> {
+    surge_listener().map(|sa| format!("http://{sa}"))
+}
+
+/// NodeMaven check that never dials the gateway directly while the chain is
+/// up (user demand 2026-12-28: "we should never directly connect to
+/// nodemaven, only through Mullvad"). When Surge's listener answers, the
+/// SOCKS5 conversation rides a local CONNECT forwarder through it — Surge
+/// sends it out via Mullvad, exactly like the data plane. A definitive
+/// gateway answer (Ok/Auth) is final. A transport failure through the
+/// tunnel, or no listener at all, falls back to the DIRECT dial, labeled:
+/// the bootstrap path (the first setup has no tunnel yet — the paradox has
+/// no other solution).
+fn nm_check_routed(
+    username: &str,
+    password: &str,
+    host: &str,
+    port: u16,
+    timeout: Duration,
+) -> nodemaven::CheckResult {
+    if let Some(upstream) = surge_listener() {
+        match crate::net::ConnectForwarder::spawn(upstream, &format!("{host}:{port}")) {
+            Ok(fwd) => {
+                log::info(format!(
+                    "  route: NodeMaven through Surge ({upstream}) → Mullvad"
+                ));
+                let res = nodemaven::check(username, password, "127.0.0.1", fwd.port(), timeout);
+                match res.kind {
+                    nodemaven::CheckKind::Ok | nodemaven::CheckKind::Auth => return res,
+                    _ => log::warn(format!(
+                        "  through the tunnel: {} — retrying directly (bootstrap path)",
+                        res.detail.clone().unwrap_or_default()
+                    )),
+                }
+            }
+            Err(e) => log::warn(format!(
+                "  cannot start the CONNECT forwarder through Surge: {e}"
+            )),
+        }
+    }
+    log::info("  route: direct to NodeMaven (bootstrap path — no usable Surge listener)");
+    nodemaven::check(username, password, host, port, timeout)
 }
 
 /// The GUI only. Mullvad's root LaunchDaemon survives quitting the app and
@@ -2058,7 +2145,7 @@ fn config_init(dir: &std::path::Path, a: ConfigInitArgs) -> Result<i32> {
     };
     let username = nodemaven::build_username(user, &loc, &opts)?;
     log::info(format!("  username sent: {username}"));
-    let res = nodemaven::check(
+    let res = nm_check_routed(
         &username,
         pass,
         crate::NODEMAVEN_HOST,
