@@ -434,7 +434,7 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 48. DONE (run 33) — session-start audit above + baseline checks on the
     unchecked tree: build OK, 341/0, clippy -D warnings clean, fmt clean
     (stable 1.101.0). No code changes. Files: HANDOFF/STATE.md.
-49. TODO (run 33) — research the leak paths BEFORE changing code: how
+49. IN PROGRESS (run 33) — research the leak paths BEFORE changing code: how
     Surge routes UDP (SOCKS5 udp-relay + UDP ASSOCIATE through
     underlying-proxy WireGuard), whether NodeMaven supports UDP at all,
     where 10.64.0.1 answers egress (Mullvad relay country), what
