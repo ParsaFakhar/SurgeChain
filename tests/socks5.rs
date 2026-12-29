@@ -188,6 +188,133 @@ fn no_acceptable_auth_method_fails() {
     assert!(res.detail.is_some());
 }
 
+// ── slice 45: the same SOCKS5 conversation riding a CONNECT forwarder ──────
+//
+// The production chain for the tool's own probes: reqwest (socks5h) →
+// net::ConnectForwarder → HTTP CONNECT through Surge's 6152 listener →
+// Mullvad → NodeMaven. Here a fake CONNECT proxy stands in for Surge and
+// pipes to the fake SOCKS5 server above, fully offline.
+
+/// A fake HTTP CONNECT proxy: records the CONNECT head, then either pipes
+/// to `target` (200) or refuses (502). Returns the head it saw.
+fn spawn_connect_proxy(
+    target: SocketAddr,
+    ok: bool,
+) -> (SocketAddr, std::thread::JoinHandle<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let h = std::thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut head = Vec::new();
+        let mut b = [0u8; 1];
+        loop {
+            client.read_exact(&mut b).unwrap();
+            head.push(b[0]);
+            if head.ends_with(b"\r\n\r\n") {
+                break;
+            }
+            assert!(head.len() < 8192, "CONNECT head never ends");
+        }
+        let head = String::from_utf8(head).unwrap();
+        if !ok {
+            client
+                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+            return head;
+        }
+        let mut up = std::net::TcpStream::connect(target).unwrap();
+        client
+            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .unwrap();
+        client.set_read_timeout(None).unwrap();
+        let mut client2 = client.try_clone().unwrap();
+        let mut up2 = up.try_clone().unwrap();
+        let t = std::thread::spawn(move || {
+            let _ = std::io::copy(&mut client2, &mut up2);
+            let _ = up2.shutdown(std::net::Shutdown::Write);
+        });
+        let _ = std::io::copy(&mut up, &mut client);
+        let _ = client.shutdown(std::net::Shutdown::Write);
+        let _ = t.join();
+        head
+    });
+    (addr, h)
+}
+
+#[test]
+fn socks5_rides_the_connect_forwarder_through_a_proxy() {
+    let (socks, sh) = spawn_server(Behavior::Accept, BODY);
+    let (proxy, ph) = spawn_connect_proxy(socks, true);
+    let fwd =
+        surgechain::net::ConnectForwarder::spawn(proxy, &format!("127.0.0.1:{}", socks.port()))
+            .unwrap();
+    let res = nodemaven::check_with_target(
+        "nm-user",
+        "sup3r-secret-pass",
+        "127.0.0.1",
+        fwd.port(),
+        Duration::from_secs(5),
+        "http://ipinfo.io/json",
+    );
+    let head = ph.join().unwrap();
+    let rep = sh.join().unwrap();
+    assert!(
+        head.starts_with(&format!("CONNECT 127.0.0.1:{} ", socks.port())),
+        "the forwarder must CONNECT to the fixed target: {head}"
+    );
+    assert!(res.ok, "{:?}", res.detail);
+    assert_eq!(res.ip.as_deref(), Some("203.0.113.7"));
+    assert_eq!(rep.user, "nm-user");
+    assert_eq!(rep.pass, "sup3r-secret-pass");
+    assert_eq!(rep.target, "ipinfo.io");
+}
+
+#[test]
+fn a_refused_connect_is_a_transport_failure_not_a_fake_tunnel() {
+    let (proxy, ph) = spawn_connect_proxy("127.0.0.1:1".parse().unwrap(), false);
+    let fwd = surgechain::net::ConnectForwarder::spawn(proxy, "192.0.2.1:1080").unwrap();
+    let res = nodemaven::check_with_target(
+        "nm-user",
+        "sup3r-secret-pass",
+        "127.0.0.1",
+        fwd.port(),
+        Duration::from_secs(5),
+        "http://ipinfo.io/json",
+    );
+    let head = ph.join().unwrap();
+    assert!(head.starts_with("CONNECT 192.0.2.1:1080 "), "{head}");
+    assert!(!res.ok, "a 502 CONNECT must not read as success");
+    let d = res.detail.expect("a detail message");
+    assert!(!d.contains("sup3r-secret-pass"), "password leaked: {d}");
+}
+
+#[test]
+fn a_dead_connect_proxy_fails_quickly_with_a_detail() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead = l.local_addr().unwrap();
+    drop(l);
+    let fwd = surgechain::net::ConnectForwarder::spawn(dead, "gate.example:1080").unwrap();
+    let started = std::time::Instant::now();
+    let res = nodemaven::check_with_target(
+        "u",
+        "p",
+        "127.0.0.1",
+        fwd.port(),
+        Duration::from_secs(5),
+        "http://ipinfo.io/json",
+    );
+    assert!(!res.ok);
+    assert!(res.detail.is_some());
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "a dead upstream must fail fast: {:?}",
+        started.elapsed()
+    );
+}
+
 #[test]
 fn a_dead_proxy_port_fails_quickly_with_a_detail() {
     // Bind then drop: the port is (almost certainly) closed now.
