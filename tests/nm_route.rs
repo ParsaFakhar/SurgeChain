@@ -441,10 +441,7 @@ fn verify_tries_surge_first_and_labels_the_direct_fallback() {
         t.contains("[3/4] NodeMaven credentials (through Mullvad when Surge is up)"),
         "{t}"
     );
-    assert!(
-        t.contains("[4/4] UDP relay (the WebRTC path)"),
-        "{t}"
-    );
+    assert!(t.contains("[4/4] UDP relay (the WebRTC path)"), "{t}");
     assert!(
         t.contains("route: UDP ASSOCIATE through Surge (127.0.0.1:6152)"),
         "{t}"

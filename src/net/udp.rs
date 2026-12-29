@@ -96,9 +96,9 @@ impl UdpResult {
                  network that blocks UDP, or a residential UDP peer that is down, does \
                  the same.",
             ),
-            UdpKind::Other => Some(
-                "the gateway's UDP reply was not usable SOCKS5/DNS; check --nm-host/--nm-port",
-            ),
+            UdpKind::Other => {
+                Some("the gateway's UDP reply was not usable SOCKS5/DNS; check --nm-host/--nm-port")
+            }
         }
     }
 }
@@ -236,7 +236,10 @@ fn associate(
     }
     if head[1] != 0 {
         let (kind, why) = rep_kind(head[1]);
-        return Err((kind, format!("UDP ASSOCIATE refused: {why} (rep {:#04x})", head[1])));
+        return Err((
+            kind,
+            format!("UDP ASSOCIATE refused: {why} (rep {:#04x})", head[1]),
+        ));
     }
     let mut rest = Vec::new();
     match head[3] {
@@ -258,15 +261,14 @@ fn associate(
             rest.push(l[0]);
             rest.extend_from_slice(&b);
         }
-        other => {
-            return Err((
-                UdpKind::Other,
-                format!("unknown BND.ADDR type {other}"),
-            ))
-        }
+        other => return Err((UdpKind::Other, format!("unknown BND.ADDR type {other}"))),
     }
-    let (mut addr, _) = bnd_addr(head[3], &rest)
-        .ok_or_else(|| (UdpKind::Other, "malformed BND.ADDR in the ASSOCIATE reply".into()))?;
+    let (mut addr, _) = bnd_addr(head[3], &rest).ok_or_else(|| {
+        (
+            UdpKind::Other,
+            "malformed BND.ADDR in the ASSOCIATE reply".into(),
+        )
+    })?;
     if addr.port() == 0 {
         return Err((
             UdpKind::Other,
@@ -292,7 +294,10 @@ fn rep_kind(rep: u8) -> (UdpKind, &'static str) {
         0x04 => (UdpKind::Network, "host unreachable"),
         0x05 => (UdpKind::Network, "connection refused"),
         0x06 => (UdpKind::Network, "TTL expired"),
-        0x07 => (UdpKind::Refused, "command not supported (UDP relay disabled)"),
+        0x07 => (
+            UdpKind::Refused,
+            "command not supported (UDP relay disabled)",
+        ),
         0x08 => (UdpKind::Refused, "address type not supported"),
         _ => (UdpKind::Other, "unknown reply code"),
     }
@@ -523,8 +528,8 @@ mod tests {
         assert_eq!(&q[2..4], &[0x01, 0x00]);
         assert_eq!(&q[4..6], &[0, 1]);
         let want: &[u8] = &[
-            4, b'm', b'y', b'i', b'p', 7, b'o', b'p', b'e', b'n', b'd', b'n', b's', 3, b'c',
-            b'o', b'm', 0, 0, 1, 0, 1,
+            4, b'm', b'y', b'i', b'p', 7, b'o', b'p', b'e', b'n', b'd', b'n', b's', 3, b'c', b'o',
+            b'm', 0, 0, 1, 0, 1,
         ];
         assert_eq!(&q[12..], want);
         let txt = dns_query("whoami.ds.akahelp.net", 16, 7);
