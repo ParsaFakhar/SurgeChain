@@ -63,6 +63,10 @@ pub struct Config {
     /// Opt-in, so absent/false means off (unlike install_service).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dns_fallback: Option<bool>,
+    /// Remember the leak-guard choice: false = `setup --no-leak-guard`,
+    /// true = an explicit re-enable. Absent = the default ON leak guard.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leak_guard: Option<bool>,
 }
 
 /// `~/.surgechain/config.json` (the state dir is already expanded).
@@ -159,6 +163,7 @@ mod tests {
             proxy_name: None,
             install_service: Some(true),
             dns_fallback: None,
+            leak_guard: None,
         }
     }
 
@@ -201,6 +206,32 @@ mod tests {
         let text = std::fs::read_to_string(file(&dir)).unwrap();
         assert!(!text.contains("dns_fallback"), "{text}");
         assert_eq!(load(&dir).unwrap().unwrap().dns_fallback, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `leak_guard` is default-ON: only an explicit choice is written, and
+    /// a remembered `false` must survive save/load so a bare `setup` keeps
+    /// the opt-out.
+    #[test]
+    fn leak_guard_round_trips_and_none_is_omitted() {
+        let dir = std::env::temp_dir().join(format!(
+            "surgechain-cfg-guard-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut c = sample();
+        c.leak_guard = Some(false);
+        save(&dir, &c).unwrap();
+        let text = std::fs::read_to_string(file(&dir)).unwrap();
+        assert!(text.contains("\"leak_guard\": false"), "{text}");
+        assert_eq!(load(&dir).unwrap().unwrap().leak_guard, Some(false));
+
+        c.leak_guard = None;
+        save(&dir, &c).unwrap();
+        let text = std::fs::read_to_string(file(&dir)).unwrap();
+        assert!(!text.contains("leak_guard"), "{text}");
+        assert_eq!(load(&dir).unwrap().unwrap().leak_guard, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

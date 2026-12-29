@@ -141,6 +141,8 @@ fn params_from_state(s: &State) -> ProfileParams {
         wg_self_ip_v6: s.wireguard.self_ip_v6.clone(),
         wg_dns: s.wireguard.dns.clone(),
         dns_fallback: s.dns_fallback,
+        leak_guard: s.leak_guard,
+        nm_host_ips: s.nodemaven.host_ips.clone(),
         wg_mtu: s.wireguard.mtu,
         wg_device_id: s.wireguard.device_id.clone().unwrap_or_default(),
         bridge_listen_host: s.bridge.listen_host.clone(),
@@ -165,6 +167,16 @@ pub fn rewrite_profile(state_dir: &Path) -> Result<()> {
 }
 
 fn rewrite_conf(s: &State) -> Result<()> {
+    if s.leak_guard
+        && s.nodemaven.host_ips.is_empty()
+        && s.nodemaven.host.parse::<std::net::IpAddr>().is_err()
+    {
+        log::warn(format!(
+            "no [Host] pin saved for {} — encrypted DNS may fall back to DIRECT; \
+             run `surgechain setup` again to resolve and pin it",
+            s.nodemaven.host
+        ));
+    }
     if let Some(conf) = &s.conf_path {
         let path = state::expand_tilde(conf);
         let backup = surge::write_profile(&path, &params_from_state(s))?;
@@ -631,7 +643,7 @@ fn setup(mut a: SetupArgs) -> Result<i32> {
         .as_deref()
         .map(|c| state::expand_tilde(c).to_string_lossy().into_owned());
 
-    let s = State {
+    let mut s = State {
         version: VERSION.to_string(),
         created: now_rfc3339(),
         mullvad_account: account,
@@ -669,10 +681,12 @@ fn setup(mut a: SetupArgs) -> Result<i32> {
             host: a.nm.nm_host.clone(),
             port: a.nm.nm_port,
             proxy_name,
+            host_ips: Vec::new(),
         },
         process_rule: a.process_rule.clone(),
         conf_path,
         dns_fallback: a.dns_fallback,
+        leak_guard: !a.no_leak_guard,
     };
     if a.dry_run {
         // Nothing is saved, installed, probed or written: `--dry-run` used to
@@ -681,8 +695,22 @@ fn setup(mut a: SetupArgs) -> Result<i32> {
         log::step("dry run - nothing was written, installed or probed");
         log::info("  the keys/IPs below are placeholders; drop --dry-run to register");
         log::info("  a real device and write the profile");
+        if s.leak_guard {
+            log::info("  the [Host] gate pin is resolved by a real setup (dry run stays offline)");
+        }
         println!("{text}");
         return Ok(0);
+    }
+
+    // Slice 50: pin the proxy gate's A records into [Host] so encrypted DNS
+    // can follow the outbound rules (Surge drops to DIRECT when the matched
+    // proxy's server is a domain). Persisted; rotate/relay keep the pin.
+    if s.leak_guard {
+        s.nodemaven.host_ips = pin_gate_host(
+            &s.nodemaven.base_user,
+            &s.nodemaven.password,
+            &s.nodemaven.host,
+        );
     }
 
     state::save(&dir, &s)?;
@@ -931,6 +959,69 @@ fn trusted_doh_view(cfg: &config::Config) -> TrustedView {
             note: None,
         },
     }
+}
+
+/// Resolve the proxy gate's A records for the [Host] pin (slice 50). Surge
+/// falls back to DIRECT for encrypted DNS whose matched proxy's server is a
+/// domain (loop guard), so the pin is what keeps DoH on the residential
+/// exit. Routes mirror trusted_doh_view: Surge first (rides Mullvad while
+/// the chain is up), then NodeMaven socks5h (bootstrap; resolves remotely,
+/// so a poisoned local resolver cannot lie), then direct DoH. Reserved
+/// answers are rejected — a hijacked view must not pin a private IP. An
+/// empty result means "omit the pin"; the caller's profile still renders.
+fn pin_gate_host(nm_user: &str, nm_pass: &str, host: &str) -> Vec<String> {
+    use crate::net::health::{doh_query, is_reserved, DohKind, DOH_ENDPOINT};
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return Vec::new();
+    }
+    let mut routes: Vec<(&str, Option<String>)> = Vec::new();
+    if let Some(p) = surge_http_proxy() {
+        routes.push(("Surge (Mullvad)", Some(p)));
+    }
+    if let Ok(url) = nm_proxy_url(
+        nm_user,
+        nm_pass,
+        crate::NODEMAVEN_HOST,
+        crate::NODEMAVEN_SOCKS_PORT,
+    ) {
+        routes.push(("NodeMaven", Some(url)));
+    }
+    routes.push(("direct", None));
+    let mut note: Option<String> = None;
+    for (label, proxy) in routes {
+        let client = match crate::net::client(proxy.as_deref(), Duration::from_secs(20)) {
+            Ok(c) => c,
+            Err(e) => {
+                note = Some(format!("{label}: {e}"));
+                continue;
+            }
+        };
+        let a = doh_query(&client, DOH_ENDPOINT, host, DohKind::A);
+        if let Some(e) = a.error {
+            note = Some(format!("{label}: {e}"));
+            continue;
+        }
+        let ips: Vec<String> = a
+            .addrs
+            .iter()
+            .filter(|ip| ip.is_ipv4() && !is_reserved(ip))
+            .map(|ip| ip.to_string())
+            .collect();
+        if !ips.is_empty() {
+            log::info(format!(
+                "  [Host] pin: {host} = {} (via {label})",
+                ips.join(", ")
+            ));
+            return ips;
+        }
+        note = Some(format!("{label}: no usable A records"));
+    }
+    log::warn(format!(
+        "could not resolve {host} for the [Host] pin ({}); encrypted DNS may \
+         fall back to DIRECT — re-run `surgechain setup` when a route works",
+        note.unwrap_or_else(|| "no route".into())
+    ));
+    Vec::new()
 }
 
 /// Deep probe (slice 33): three views that can disagree about
@@ -1699,6 +1790,9 @@ fn apply_config(a: &mut SetupArgs, c: config::Config) {
     a.conf = a.conf.take().or(c.conf);
     a.install_service = a.install_service || c.install_service.unwrap_or(false);
     a.dns_fallback = a.dns_fallback || c.dns_fallback.unwrap_or(false);
+    // Leak guard is default-ON: a remembered opt-out propagates to a bare
+    // setup; the CLI flag can only turn it off (there is no --leak-guard).
+    a.no_leak_guard = a.no_leak_guard || !c.leak_guard.unwrap_or(true);
 }
 
 /// `(label, value)` pairs for the printed summary. The caller passes an
@@ -1724,6 +1818,9 @@ fn describe(c: &config::Config) -> Vec<(&'static str, String)> {
     }
     if let Some(b) = c.dns_fallback {
         v.push(("dns-fallback", b.to_string()));
+    }
+    if let Some(b) = c.leak_guard {
+        v.push(("leak-guard", b.to_string()));
     }
     v
 }
@@ -2134,6 +2231,14 @@ fn config_init(dir: &std::path::Path, a: ConfigInitArgs) -> Result<i32> {
         cfg.dns_fallback = Some(false);
     } else if a.dns_fallback {
         cfg.dns_fallback = Some(true);
+    }
+
+    // Leak guard is default-ON: only an explicit flag writes a value; a
+    // previously saved choice survives a bare re-init.
+    if a.no_leak_guard {
+        cfg.leak_guard = Some(false);
+    } else if a.leak_guard {
+        cfg.leak_guard = Some(true);
     }
 
     let path = config::save(dir, &cfg)?;

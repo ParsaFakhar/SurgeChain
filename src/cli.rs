@@ -192,6 +192,11 @@ pub struct SetupArgs {
     /// the ISP sees the queries and a poisoned answer could win)
     #[arg(long)]
     pub dns_fallback: bool,
+    /// Render the pre-leak-guard profile (no UDP REJECT / hijack-dns /
+    /// encrypted DNS / DOH rule / [Host] pin). For hostile-network
+    /// debugging; persisted, rotate/relay keep it
+    #[arg(long)]
+    pub no_leak_guard: bool,
 }
 
 #[derive(Args)]
@@ -403,6 +408,12 @@ pub struct ConfigInitArgs {
     /// Forget a previously remembered `--dns-fallback`
     #[arg(long)]
     pub no_dns_fallback: bool,
+    /// Remember the leak-guard profile ON (the default)
+    #[arg(long)]
+    pub leak_guard: bool,
+    /// Remember `setup --no-leak-guard` (pre-leak-guard rendering)
+    #[arg(long)]
+    pub no_leak_guard: bool,
     /// Skip the credential test (needs a route to gate.nodemaven.com)
     #[arg(long)]
     pub no_check: bool,

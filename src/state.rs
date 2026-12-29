@@ -80,6 +80,10 @@ pub struct NodeMavenState {
     pub host: String,
     pub port: u16,
     pub proxy_name: String,
+    /// [Host] pin: A records for `host`, resolved at setup (slice 50).
+    /// Absent in older files -> empty (no pin; a new setup re-resolves).
+    #[serde(default)]
+    pub host_ips: Vec<String>,
 }
 
 impl std::fmt::Debug for NodeMavenState {
@@ -94,6 +98,7 @@ impl std::fmt::Debug for NodeMavenState {
             .field("host", &self.host)
             .field("port", &self.port)
             .field("proxy_name", &self.proxy_name)
+            .field("host_ips", &self.host_ips)
             .finish()
     }
 }
@@ -115,6 +120,16 @@ pub struct State {
     /// Opt-in; rotate/relay keep it. Absent in older files -> false.
     #[serde(default)]
     pub dns_fallback: bool,
+    /// Leak guard (slice 50): DNS + WebRTC UDP ride the residential exit.
+    /// Default ON; `setup --no-leak-guard` persists false and rotate/relay
+    /// keep it. Absent in older files -> true (the fix applies on the next
+    /// profile render).
+    #[serde(default = "leak_guard_default")]
+    pub leak_guard: bool,
+}
+
+fn leak_guard_default() -> bool {
+    true
 }
 
 impl std::fmt::Debug for State {
@@ -133,6 +148,7 @@ impl std::fmt::Debug for State {
             .field("process_rule", &self.process_rule)
             .field("conf_path", &self.conf_path)
             .field("dns_fallback", &self.dns_fallback)
+            .field("leak_guard", &self.leak_guard)
             .finish()
     }
 }

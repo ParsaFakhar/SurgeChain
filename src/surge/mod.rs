@@ -55,6 +55,12 @@ pub struct ProfileParams {
     /// Opt-in `--dns-fallback`: [General] dns-server gets ", system" (the
     /// [WireGuard] section's dns-server stays tunnel-only).
     pub dns_fallback: bool,
+    /// Leak guard (slice 50): DNS and WebRTC UDP ride the residential exit.
+    /// Default ON; `--no-leak-guard` restores the pre-slice-50 rendering.
+    pub leak_guard: bool,
+    /// A records for `nm_host`, resolved at setup and pinned into [Host].
+    /// Empty = no pin (dry run, opt-out, or resolution failed).
+    pub nm_host_ips: Vec<String>,
     pub wg_mtu: u16,
     pub wg_device_id: String,
     pub bridge_listen_host: String,
@@ -81,6 +87,8 @@ impl Default for ProfileParams {
             wg_self_ip_v6: String::new(),
             wg_dns: WG_DNS.to_string(),
             dns_fallback: false,
+            leak_guard: true,
+            nm_host_ips: Vec::new(),
             wg_mtu: 1280,
             wg_device_id: String::new(),
             bridge_listen_host: "127.0.0.1".to_string(),
@@ -205,6 +213,16 @@ fn general_block(p: &ProfileParams, include_routes: bool) -> Vec<String> {
         if p.dns_fallback { ", system" } else { "" }
     ));
     v.push("ipv6 = false\n".into());
+    if p.leak_guard {
+        v.push("# Leak guard: DNS and WebRTC UDP must exit at the residential proxy,\n".into());
+        v.push("# not at the Mullvad relay or the real network. --no-leak-guard opts out.\n".into());
+        v.push("udp-policy-not-supported-behaviour = REJECT\n".into());
+        v.push("hijack-dns = *:53\n".into());
+        v.push("encrypted-dns-server = https://8.8.8.8/dns-query\n".into());
+        v.push("encrypted-dns-follow-outbound-mode = true\n".into());
+        v.push("icmp-forwarding = false\n".into());
+        v.push("ipv6-vif = auto\n".into());
+    }
     if include_routes {
         v.push(
             "# Keep the shim's own TCP socket out of the VIF, otherwise it loops forever.\n".into(),
@@ -247,11 +265,35 @@ fn wireguard_section(p: &ProfileParams) -> Vec<String> {
 }
 
 fn rule_block(p: &ProfileParams) -> Vec<String> {
-    vec![
+    let mut v = vec![
         "# The obfuscator's TCP connection must go out directly, never into Mullvad.\n".into(),
         format!("IP-CIDR,{},DIRECT,no-resolve\n", p.relay_route()),
         format!("{}\n", p.process_rule_or_default()),
-        format!("FINAL,{WG_POLICY_NAME}\n"),
+    ];
+    if p.leak_guard {
+        v.push("# Encrypted DNS follows the rules (follow-outbound-mode=true) and rides\n".into());
+        v.push("# the residential exit, like the browser's own Secure DNS traffic.\n".into());
+        v.push(format!("PROTOCOL,DOH,{}\n", p.nm_proxy_name));
+    }
+    v.push(format!("FINAL,{WG_POLICY_NAME}\n"));
+    v
+}
+
+/// [Host] pin for the proxy gate (slice 50). Surge falls back to DIRECT for
+/// encrypted DNS whose matched proxy's server is a DOMAIN (loop guard); an
+/// IP mapping keeps DoH on the residential exit. Omitted when opted out,
+/// when the host is already an IP literal, or when no addresses resolved.
+fn host_block(p: &ProfileParams) -> Vec<String> {
+    if !p.leak_guard
+        || p.nm_host_ips.is_empty()
+        || p.nm_host.parse::<std::net::IpAddr>().is_ok()
+    {
+        return Vec::new();
+    }
+    vec![
+        "# Pin the proxy gate: encrypted DNS may only follow the outbound rules\n".into(),
+        "# when the matched proxy's server is not a domain (Surge loop guard).\n".into(),
+        format!("{} = {}\n", p.nm_host, p.nm_host_ips.join(", ")),
     ]
 }
 
@@ -415,6 +457,9 @@ fn is_owned_rule(t: &str, p: &ProfileParams) -> bool {
     if f.len() >= 3 && f[0] == "PROCESS-NAME" && f[2] == p.nm_proxy_name {
         return true;
     }
+    if f.len() == 3 && f[0] == "PROTOCOL" && f[1] == "DOH" && f[2] == p.nm_proxy_name {
+        return true;
+    }
     f.len() == 4
         && f[0] == "IP-CIDR"
         && f[1] == p.relay_route()
@@ -545,6 +590,10 @@ pub fn merge_profile(existing: &str, p: &ProfileParams) -> Result<String> {
     insert_or_append(&mut lines, "Proxy", &proxy_block(p));
     append_managed(&mut lines, wireguard_section(p));
     insert_or_append(&mut lines, "Rule", &rule_block(p));
+    let host = host_block(p);
+    if !host.is_empty() {
+        insert_or_append(&mut lines, "Host", &host);
+    }
     Ok(lines.concat())
 }
 
@@ -731,5 +780,67 @@ mod tests {
         p.relay_ipv4 = "1.2.3.4".into();
         p.nm_proxy_name = " ".into();
         assert!(merge_profile("", &p).unwrap_err().is_user_error());
+    }
+
+    fn guard_params() -> ProfileParams {
+        ProfileParams {
+            nm_proxy_name: "NM".into(),
+            relay_ipv4: "1.2.3.4".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn leak_guard_defaults_on_and_opt_out_restores_old_keys() {
+        let mut p = guard_params();
+        assert!(p.leak_guard, "the guard must be ON by default");
+        let on = render_full(&p).unwrap();
+        for key in [
+            "udp-policy-not-supported-behaviour = REJECT",
+            "hijack-dns = *:53",
+            "encrypted-dns-server = https://8.8.8.8/dns-query",
+            "encrypted-dns-follow-outbound-mode = true",
+            "icmp-forwarding = false",
+            "ipv6-vif = auto",
+            "PROTOCOL,DOH,NM",
+        ] {
+            assert!(on.contains(key), "missing: {key}");
+        }
+        p.leak_guard = false;
+        let off = render_full(&p).unwrap();
+        for key in [
+            "udp-policy-not-supported-behaviour",
+            "hijack-dns",
+            "encrypted-dns-server",
+            "encrypted-dns-follow-outbound-mode",
+            "icmp-forwarding",
+            "ipv6-vif",
+            "PROTOCOL,DOH",
+        ] {
+            assert!(!off.contains(key), "opt-out must drop: {key}");
+        }
+    }
+
+    #[test]
+    fn host_pin_needs_guard_ips_and_a_domain() {
+        let mut p = guard_params();
+        assert!(host_block(&p).is_empty(), "no resolved IPs -> no pin");
+        p.nm_host_ips = vec!["203.0.113.7".into(), "203.0.113.8".into()];
+        let block = host_block(&p).concat();
+        assert!(block.contains("gate.nodemaven.com = 203.0.113.7, 203.0.113.8"));
+        p.leak_guard = false;
+        assert!(host_block(&p).is_empty(), "opt-out -> no pin");
+        p.leak_guard = true;
+        p.nm_host = "198.51.100.9".into();
+        assert!(host_block(&p).is_empty(), "an IP-literal host needs no pin");
+    }
+
+    #[test]
+    fn doh_rule_is_owned() {
+        let p = guard_params();
+        assert!(is_owned_rule("PROTOCOL,DOH,NM", &p));
+        assert!(is_owned_rule(" PROTOCOL , DOH , NM ", &p));
+        assert!(!is_owned_rule("PROTOCOL,DOH,Other", &p));
+        assert!(!is_owned_rule("PROTOCOL,QUIC,NM", &p));
     }
 }
