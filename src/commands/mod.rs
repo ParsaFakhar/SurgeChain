@@ -19,7 +19,7 @@ use crate::config;
 use crate::crypto::x25519::Keypair;
 use crate::mullvad::{self, Device, Mullvad, RegisterOptions, Relay, RelayList, WireGuardSection};
 use crate::nodemaven::{self, UsernameOptions};
-use crate::relay::pick_relay;
+use crate::relay::{pick_relay, pick_relay_avoiding};
 use crate::state::{self, State};
 use crate::surge::{self, ProfileParams};
 use crate::tun;
@@ -1385,7 +1385,15 @@ fn relay(a: RelayArgs) -> Result<i32> {
         a.wg.mullvad_location
             .clone()
             .unwrap_or_else(|| s.relay.location.clone());
-    let r = pick_relay(&data, Some(&want), &mut OsRng)?;
+    // Rotation: land on ANOTHER server than the one in use (same location
+    // by default; --mullvad-location changes it). An explicit hostname
+    // request still wins inside pick_relay_avoiding.
+    let r = pick_relay_avoiding(
+        &data,
+        Some(&want),
+        &mut OsRng,
+        Some(&s.relay.hostname),
+    )?;
     s.relay.hostname = r.hostname.clone();
     s.relay.location = r.location.clone();
     s.relay.ipv4 = r.ipv4_addr_in.clone();

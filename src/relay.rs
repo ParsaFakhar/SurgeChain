@@ -12,6 +12,11 @@
 //! * an empty pool falls back to all active relays;
 //! * weighted random choice with `max(1, weight)` (default 100).
 //!
+//! Rotation (slice 44): `pick_relay_avoiding` additionally excludes the
+//! hostname currently in use, widening to the same country when the wanted
+//! location has no other active relay; `pick_relay` is the no-avoidance
+//! wrapper setup uses.
+//!
 //! Deliberate differences (CHANGELOG): errors are `Result`, not `die()`
 //! (audit A13); the RNG is injected so selection is deterministically
 //! testable; a whitespace-only `want` is a user error (Python raised
@@ -30,6 +35,22 @@ use crate::{log, Error, Result};
 /// Pick one relay. `want`: `None`/`any`/`auto`/`*`, a hostname, a location
 /// code, or a `Country[/Region[/City]]` name.
 pub fn pick_relay(data: &RelayList, want: Option<&str>, rng: &mut dyn RngCore) -> Result<Relay> {
+    pick_relay_avoiding(data, want, rng, None)
+}
+
+/// Rotation-aware pick: `avoid` is the hostname currently in use, so a bare
+/// `relay` lands on ANOTHER server (field demand 2026-12-28: "rotating on
+/// Norway/Oslo on another server"). An explicit hostname request wins over
+/// avoidance — the user asked for that exact server. When the wanted pool
+/// holds only the avoided relay, the search widens to the same COUNTRY; a
+/// country with no other active relay keeps the current one (rotation is
+/// impossible, said loudly instead of silently re-picking it).
+pub fn pick_relay_avoiding(
+    data: &RelayList,
+    want: Option<&str>,
+    rng: &mut dyn RngCore,
+    avoid: Option<&str>,
+) -> Result<Relay> {
     let relays: Vec<&Relay> = data.wireguard.relays.iter().filter(|r| r.active).collect();
     if relays.is_empty() {
         return Err(Error::user("Mullvad returned no active WireGuard relays"));
@@ -37,6 +58,7 @@ pub fn pick_relay(data: &RelayList, want: Option<&str>, rng: &mut dyn RngCore) -
 
     let want_raw = want.unwrap_or("");
     let mut pool: Vec<&Relay> = Vec::new();
+    let mut explicit_host = false;
     let use_all =
         want_raw.is_empty() || matches!(want_raw.to_lowercase().as_str(), "any" | "auto" | "*");
     if !use_all {
@@ -48,6 +70,7 @@ pub fn pick_relay(data: &RelayList, want: Option<&str>, rng: &mut dyn RngCore) -
             .collect();
         if !exact.is_empty() {
             pool = exact;
+            explicit_host = true;
         } else if looks_like_location_code(needle) {
             let lower = needle.to_lowercase();
             pool = relays
@@ -68,7 +91,47 @@ pub fn pick_relay(data: &RelayList, want: Option<&str>, rng: &mut dyn RngCore) -
         }
     }
     if use_all || pool.is_empty() {
-        pool = relays;
+        pool = relays.clone();
+    }
+
+    if let Some(avoid) = avoid.map(str::trim).filter(|a| !a.is_empty()) {
+        if !explicit_host {
+            let kept: Vec<&Relay> = pool
+                .iter()
+                .copied()
+                .filter(|r| !r.hostname.eq_ignore_ascii_case(avoid))
+                .collect();
+            if kept.is_empty() {
+                // The pool is exactly the avoided relay: widen to its country.
+                let loc = pool[0].location.to_lowercase();
+                let country: Vec<&Relay> = match loc.split_once('-') {
+                    Some((cc, _)) => {
+                        let prefix = format!("{cc}-");
+                        relays
+                            .iter()
+                            .copied()
+                            .filter(|r| {
+                                r.location.to_lowercase().starts_with(&prefix)
+                                    && !r.hostname.eq_ignore_ascii_case(avoid)
+                            })
+                            .collect()
+                    }
+                    None => Vec::new(),
+                };
+                if country.is_empty() {
+                    log::warn(format!(
+                        "Mullvad has no other active relay in {loc} or its country; keeping {avoid}"
+                    ));
+                } else {
+                    log::warn(format!(
+                        "{avoid} is the only active relay in {loc}; picking another server in the same country"
+                    ));
+                    pool = country;
+                }
+            } else {
+                pool = kept;
+            }
+        }
     }
 
     let weights: Vec<u64> = pool
