@@ -1,24 +1,37 @@
-# STATE — Run 31
+# STATE — Run 32
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
-## Session-start audit (run 31, confirmed from git + checks)
+## Session-start audit (run 32, confirmed from git + checks)
 
 - Last `done:` = 03ba714 (slice 44). Unchecked range 03ba714..HEAD:
-  0fc6a78 (slice-45 IN PROGRESS declaration, STATE only) + 856a487 (user
-  LAST_RUN note: the run-30 session was cut off while claiming to append
-  forwarder tests to tests/socks5.rs).
-- LAST_RUN claim CHECKED: grep finds NO ConnectForwarder / nm_check_routed
-  anywhere in src/ or tests/ — the claimed slice-45 edits were chat-only
-  and lost (fourth occurrence of the cut-off pattern). Slice 45 has NO
-  code; implement from the NEXT ACTION design. HANDOFF-only range →
-  nothing to repair.
-- Baseline VERIFIED on the unchecked tree BEFORE any change: build OK,
-  330 tests / 0 failed, clippy -D warnings exit 0, fmt clean. Fresh
-  sandbox: rustup stable 1.101.0 installed; cc + pgrep present; 8 GB
-  RAM / 4 cores.
+  0fc6a78 + db08ae0 (run-31 declarations/audit, HANDOFF only), 22c3f7a →
+  d255816 (slice-45 CODE: net::ConnectForwarder + unit tests, forwarder
+  integration tests in tests/socks5.rs, nm_check_routed[_with_target] +
+  route reorder wired into setup/verify/rotate/config-init/api_client/
+  api_relays/trusted_doh_view/api_paths, tests/nm_route.rs), 856a487 +
+  5058bb9 (user LAST_RUN notes). Working tree clean at clone.
+- The run-31 session DID push the slice-45 code (its own STATE audit
+  "no code yet" was written BEFORE those commits), then was cut off
+  before the checks/done commit and the SOURCES rows — fifth cut-off,
+  but this time only verification + notes were lost, not code.
+- LAST_RUN claims CHECKED on the unchecked tree BEFORE any change:
+  build OK, **341 tests / 0 failed** (+11: 2 forwarder unit, 3 socks5
+  CONNECT integration, 6 nm_route), clippy -D warnings exit 0, fmt
+  clean — the claimed 341/0 + CLIPPY=0 + FMT=0 are CONFIRMED. Fresh
+  sandbox: rustup stable 1.101.0; cc + pgrep present; 8 GB RAM / 4 cores.
+- Code review: nothing half-finished. ConnectForwarder is really used
+  (nm_check_routed_with_target + api_paths doctor routes); all four
+  nodemaven::check callers now go through nm_check_routed; Ok/Auth
+  final, transport failure/no listener → labeled direct bootstrap.
+  reqwest#2947 re-confirmed OPEN ("only allows a single proxy at a
+  time") — row recorded in SOURCES.md with this commit.
+- Slice-46 research from the cut-off session was chat-only (no SOURCES
+  rows); re-fetched and confirmed this run: Surge kb FAQ, DNS
+  overview/advanced/encrypted-dns, Enhanced Mode/VIF lockdown,
+  wireguard.com known-limitations, tailscale#15526 (172.20.10.* hotspot).
 - The 524-line field transcript (git 27d1849) remains the demand source
   for slices 45–47; the current LAST_RUN adds no new demand.
 
@@ -75,8 +88,12 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
   rotate + purge remain user actions. Transcript creds declared fake by
   the user (unverified). Agent files/replies use placeholders only.
 
-## Earlier audits (runs 20–30, compressed; details in SOURCES/FINAL/CHANGELOG)
+## Earlier audits (runs 20–31, compressed; details in SOURCES/FINAL/CHANGELOG)
 
+- Run 31: unchecked range HANDOFF-only at its start (slice-45 declaration
+  + user LAST_RUN note); run-30's slice-45 edits were chat-only and lost
+  (fourth cut-off). Baseline 330/0 green. Implemented slice 45 in six wip
+  commits (code + tests all pushed), cut off before checks/done/SOURCES.
 - Run 30: unchecked range = slice-43 code+tests (run-29 wip, complete) +
   user LAST_RUN note. Baseline 318/0 green → slice 43 done commit; slice
   44 landed 330/0 (+12). Slice-45 research done (reqwest#2947: one proxy
@@ -327,47 +344,73 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     honored, country change, single-relay location widens, no-cache keeps
     the API error + state untouched). Files: src/relay.rs,
     src/commands/mod.rs, src/cli.rs, tests/relay.rs.
-45. IN PROGRESS (run 31; run-30 chat-only edits lost, NO code yet; files:
-    src/net/mod.rs, src/commands/mod.rs, tests/socks5.rs, new
-    tests/nm_route.rs) —
-    NodeMaven only through Mullvad (user demand): audit every direct
-    NodeMaven dial (setup preflight, verify [3/3], rotate post-check,
-    config init, doctor/trusted DoH); route through Surge's 6152 listener
-    (which exits via Mullvad) when it is up; document the bootstrap
-    exception (first setup has no tunnel). Research DONE (reqwest#2947:
-    one proxy per client, no chaining → hand-built CONNECT forwarder).
-    Design in NEXT ACTION.
+45. DONE (run 32; code landed in run-31 wip 22c3f7a→d255816, audited +
+    checks green here: 341 tests (+11), clippy/fmt clean) — NodeMaven
+    only through Mullvad (user demand 2026-12-28). net::ConnectForwarder:
+    local 127.0.0.1:0 listener, per connection `CONNECT host:port`
+    through Surge 6152, 2xx-only then bidirectional pipe; non-2xx/dead
+    upstream closes the client (reqwest sees a transport failure, never
+    a fake tunnel); stop-on-drop, 100 ms tick, 10 s CONNECT head budget,
+    8 KB head cap. commands::nm_check_routed[_with_target]: Surge up →
+    socks5h check via the forwarder (rides Mullvad); Ok/Auth FINAL (no
+    direct retry); transport failure or no listener → DIRECT dial
+    labeled "bootstrap path" (first setup has no tunnel — the paradox).
+    Wired into all four callers: setup preflight, verify [3/3] (relabel
+    "through Mullvad when Surge is up"), rotate post-check, config init.
+    trusted_doh_view: Surge first (plain HTTP proxy), then NodeMaven,
+    then direct; notes accumulate. api_client + api_relays route order
+    direct → Surge (via Mullvad) → NodeMaven direct (labeled bootstrap);
+    relay_cache_or_err prefers Surge while the chain is up. doctor
+    --network api_paths adds "Surge 6152 (via Mullvad)" + "NodeMaven via
+    Mullvad" (forwarder) routes; direct NodeMaven routes relabeled
+    bootstrap. Tests: 2 forwarder unit (dead upstream closes client;
+    drop frees the port), 3 socks5 CONNECT integration (ok + fixed
+    target head, 502 → transport failure, dead proxy fast), 6 nm_route
+    (fake Surge on real 6152, PORT_LOCK-serialized: routed ok, Auth
+    final, transport fallback, no-listener bootstrap, verify binary
+    label/wiring ×2). Files: src/net/mod.rs, src/commands/mod.rs,
+    tests/socks5.rs, tests/nm_route.rs (new). Live chain behavior is
+    macOS-only (TEST_PLAN step L, slice 47).
 46. TODO — research + Surge settings checklist: DNS timeout 10.64.0.1:53 /
     near-zero throughput under Chrome load (TCP head-of-line blocking +
     hotspot NAT64/DNS64 hijack evidence); a concrete Surge app ON/OFF/values
     list incl. the DNS section. Record once in SOURCES.md; RUNBOOK section.
-47. TODO — final write-up (last slice): RUNBOOK + TEST_PLAN (new step L) +
-    CHANGELOG runs 26–27 + SOURCES rows + FINAL.md + STATE; exact commands
-    in the chat reply. NO binary deliverable (user builds on macOS).
+47. TODO — final write-up (last slice): RUNBOOK (slice-45 routing +
+    bootstrap exception) + TEST_PLAN (new step L: live routed check,
+    Auth-final, fallback labels, profile-corruption recovery rehearsal)
+    + CHANGELOG runs 26–32 + SOURCES rows + FINAL.md + STATE; exact
+    commands in the chat reply. NO binary deliverable (user builds on
+    macOS).
 
 ## NEXT ACTION
 
-Implement slice 45 (NodeMaven only through Mullvad). Research DONE
-(SOURCES row pending): reqwest supports ONE proxy per client, no chaining
-(seanmonstar/reqwest#2947, open) → build a local CONNECT forwarder in
-src/net/mod.rs (TcpListener → HTTP CONNECT via Surge 6152 → pipe), point
-the existing socks5h check at it. Plan: (1) net::ConnectForwarder (spawn,
-stop-on-drop, 2xx-only, transport errors surface to reqwest); (2)
-commands::nm_check_routed: Surge 6152 up → check through the forwarder
-(rides Mullvad with the surgechain profile active), Auth/Ok results are
-final, transport failure or listener down → DIRECT dial labeled as the
-bootstrap path; wire all four callers (setup preflight ~472, verify [3/3]
-~261 (relabel "direct, not through the tunnel"), rotate ~1345, config
-init ~2066); (3) trusted_doh_view: Surge 6152 first (plain HTTP proxy, no
-forwarder needed), then NodeMaven, then direct; (4) api_relays +
-api_client route order direct → Surge (when up) → NodeMaven, so the API
-never dials NodeMaven directly while the chain is up; NodeMaven fallback
-labeled bootstrap. Tests: forwarder against the tests/socks5.rs fake
-SOCKS5 server behind a fake CONNECT proxy (ok + CONNECT-refused),
-offline. Document the bootstrap exception (first setup has no tunnel) in
-RUNBOOK (slice 47). Then 46 (research + Surge checklist), 47 (final
-write-up). Outstanding USER actions: TEST_PLAN I/J/K + the new run-27
-steps; credential rotation + history purge (security).
+Slice 46 (research + Surge settings checklist). Research re-fetched and
+CONFIRMED this run (rows to land in SOURCES.md with the slice-46 commit):
+Surge kb FAQ (DNS-hijack failure → IP-only dashboard, DoH/DoT browsers
+bypass the hijack; poor-network notification = TCP handshake >2000 ms
+then a 2000 ms DNS probe to ALL traditional servers; QUIC blocked
+because TCP-over-TCP double retransmission meltdown; Enhanced Mode
+conflicts: AdGuard/Viscosity/Little Snitch), DNS overview (concurrent
+queries, resend 1/2/4 s, lookup FAILS at 5 s — Mac 6.12+; empty answers
+valid; optimistic cache), DNS advanced (fake-IP responder 198.18.0.2
+macOS, pool 198.18.0.0/15, TTL 30 s; hijack-dns = *:53; always-real-ip;
+allow-dns-svcb default false), encrypted-dns (traditional servers then
+ONLY connectivity-test + bootstrap; encrypted-dns-follow-outbound-mode
+default false = DIRECT — on a hostile network DoH must follow outbound
+or use tcp:// via the tunnel), Enhanced Mode (VIF default route,
+TCP/UDP/ICMP only; vif-lockdown Mac 6.13+ beta blocks the quit/crash
+leak; tun-excluded-routes), wireguard.com known-limitations (TCP mode
+explicitly unsupported, TCP-over-TCP terrible — obfuscation is an upper
+layer's job, validates the shim), tailscale#15526 (172.20.10.* = Apple
+Personal Hotspot, open). Deliverable: SOURCES rows + RUNBOOK section
+explaining the 10.64.0.1:53 timeout / near-zero throughput under Chrome
+load (TCP-over-TCP head-of-line blocking on the single shim connection;
+10.64.0.1 reachable ONLY inside the tunnel, so the notification fires
+when the shim stalls) + a concrete Surge app ON/OFF/values checklist
+incl. the DNS section. Then 47 (final write-up: TEST_PLAN step L,
+CHANGELOG runs 26–32, FINAL.md, STATE). Outstanding USER actions:
+TEST_PLAN I/J/K/L + the run-27 steps; credential rotation + history
+purge (security).
 
 ## How to check (fresh sandbox)
 
@@ -377,9 +420,14 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
+Run 32: fresh sandbox — toolchain installed via rustup (stable 1.101.0);
+cc + pgrep present; baseline green on the unchecked tree (build OK,
+341/0, clippy/fmt clean) BEFORE any change; LAST_RUN's 341/0 claim
+CONFIRMED; slice-45 done commit landed.
 Run 31: fresh sandbox — toolchain installed via rustup (stable 1.101.0);
 baseline green on the unchecked tree (330/0, clippy/fmt clean) before any
-change; slice-45 code confirmed ABSENT (chat-only loss).
+change; slice-45 code confirmed ABSENT at that run's start (run-30
+chat-only loss); the run-31 session then pushed the code itself.
 Run 30: fresh sandbox — toolchain installed via rustup (stable 1.101.0);
 baseline green on the unchecked tree (318/0, clippy/fmt clean) before any
 change; slice 43 done commit landed. Slice 44 landed: 330/0 (+12),
@@ -406,12 +454,19 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
 ## Notes
 
+- Run 32: fifth cut-off, first time the CODE survived — run 31 pushed
+  six wip commits (forwarder, routing, all tests) and died before the
+  checks/done commit/SOURCES rows. LAST_RUN's "341/0, CLIPPY=0, FMT=0"
+  was re-run here and CONFIRMED before trusting it (protocol: chat is
+  not evidence). The slice-46 research was chat-only again; re-fetched
+  the primary sources once this run (rows land with slice 46).
 - Run 31: LAST_RUN says the run-30 session was cut off "appending the
   forwarder integration tests to tests/socks5.rs" — nothing was pushed
   (grep: no ConnectForwarder/nm_check_routed in the tree). Chat is not
   evidence; slice 45 is implemented from scratch this run.
-- Run 30, slice-45 research (confirmed): reqwest attaches ONE proxy per
-  client and cannot chain them (seanmonstar/reqwest#2947, still open).
+- Run 30, slice-45 research (confirmed; SOURCES row landed run 32):
+  reqwest attaches ONE proxy per client and cannot chain them
+  (seanmonstar/reqwest#2947, still open).
   SOCKS5-over-HTTP-CONNECT chaining must be built by hand: a local
   TcpListener that, per connection, sends `CONNECT host:port` to Surge's
   6152 listener and pipes bytes on a 2xx. The data plane already chains
