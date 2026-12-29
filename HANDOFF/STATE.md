@@ -327,14 +327,15 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     honored, country change, single-relay location widens, no-cache keeps
     the API error + state untouched). Files: src/relay.rs,
     src/commands/mod.rs, src/cli.rs, tests/relay.rs.
-45. TODO — NodeMaven only through Mullvad (user demand): audit every direct
+45. IN PROGRESS (run 30; files: src/net/mod.rs, src/commands/mod.rs,
+    src/nodemaven/mod.rs, tests/socks5.rs or new tests/forwarder.rs) —
+    NodeMaven only through Mullvad (user demand): audit every direct
     NodeMaven dial (setup preflight, verify [3/3], rotate post-check,
     config init, doctor/trusted DoH); route through Surge's 6152 listener
     (which exits via Mullvad) when it is up; document the bootstrap
     exception (first setup has no tunnel). Research DONE (reqwest#2947:
     one proxy per client, no chaining → hand-built CONNECT forwarder).
-    Design in NEXT ACTION. Files: src/net/mod.rs, src/commands/mod.rs,
-    src/nodemaven/mod.rs, tests + RUNBOOK.
+    Design in NEXT ACTION.
 46. TODO — research + Surge settings checklist: DNS timeout 10.64.0.1:53 /
     near-zero throughput under Chrome load (TCP head-of-line blocking +
     hotspot NAT64/DNS64 hijack evidence); a concrete Surge app ON/OFF/values
