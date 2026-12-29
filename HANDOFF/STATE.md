@@ -371,10 +371,14 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     label/wiring ×2). Files: src/net/mod.rs, src/commands/mod.rs,
     tests/socks5.rs, tests/nm_route.rs (new). Live chain behavior is
     macOS-only (TEST_PLAN step L, slice 47).
-46. TODO — research + Surge settings checklist: DNS timeout 10.64.0.1:53 /
+46. IN PROGRESS (run 32; files: HANDOFF/SOURCES.md, RUNBOOK.md) —
+    research + Surge settings checklist: DNS timeout 10.64.0.1:53 /
     near-zero throughput under Chrome load (TCP head-of-line blocking +
     hotspot NAT64/DNS64 hijack evidence); a concrete Surge app ON/OFF/values
-    list incl. the DNS section. Record once in SOURCES.md; RUNBOOK section.
+    list incl. the DNS section. Research re-fetched + CONFIRMED this run
+    (kb FAQ, DNS overview/advanced/encrypted-dns, Enhanced Mode,
+    wireguard.com limitations, tailscale#15526); rows + RUNBOOK section
+    to land.
 47. TODO — final write-up (last slice): RUNBOOK (slice-45 routing +
     bootstrap exception) + TEST_PLAN (new step L: live routed check,
     Auth-final, fallback labels, profile-corruption recovery rehearsal)
