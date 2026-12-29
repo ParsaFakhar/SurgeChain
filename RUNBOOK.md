@@ -331,16 +331,27 @@ Where VPN use is filtered,⁠ three different things get blocked and they need
 different answers.
 
 **a. `api.mullvad.net` is blocked.** The account API is the only thing that has
-to work at setup time.︉ `setup` now retries it **through NodeMaven**
-automatically, because NodeMaven is the one path the chain already depends on:
+to work at setup time.︉ since run 31/32 the automatic route order is
+**direct → Surge's HTTP listener (exits via Mullvad while the chain is up)
+→ NodeMaven directly**, and the NodeMaven fallback is labeled the
+**bootstrap path** — the first setup has no tunnel yet, so a direct dial
+is then the only possibility (§10f):
 
 ```
 ⚠ api.mullvad.net is unreachable directly: request to https://api.mullvad.net/app/v1/relays failed
-  retrying the API through NodeMaven (it sees the hostname, not the TLS contents)
+  Surge's HTTP proxy answers on http://127.0.0.1:6152 - trying it (exits via Mullvad)
+✓ api.mullvad.net reachable through Surge's proxy
+```
+
+and, when Surge is not up (first setup):
+
+```
+  retrying the API through NodeMaven directly (bootstrap path: no usable
+  Surge listener; it sees the hostname, not the TLS contents)
 ✓ api.mullvad.net reachable through NodeMaven
 ```
 
-That retry uses `--nm-user`/`--nm-pass` as a SOCKS5 login,﻿ so it needs the
+The NodeMaven retry uses `--nm-user`/`--nm-pass` as a SOCKS5 login,﻿ so it needs the
 credentials to be right (the preflight has already proven that).﻿ To force a
 path, or to make each command use one:
 
@@ -422,7 +433,8 @@ Since run 21 the client sets a 10 s `connect_timeout` (a blackholed IP fails
 fast instead of stalling ~75 s, and the next address is tried), and a GET's
 send-phase timeout is retried once (writes are never retried). Since run 22,
 `surgechain doctor --network` runs a **deep probe** instead of guessing: it
-fetches a trusted DNS view over DoH (through NodeMaven first, then direct),
+fetches a trusted DNS view over DoH (through Surge first while the chain
+is up, then NodeMaven, then direct),
 compares it with the system answer, TCP-probes every candidate address
 (IPv4 and IPv6 labeled), and forces an HTTPS request to each IP
 (`Range: bytes=0-0` — one byte, not the 753 KB list), classifying how far
@@ -465,6 +477,37 @@ DNS; the honest answer is not flagged and verdicts `Works`.
 On a filtered network the verdict is usually `IP BLOCK` or `POISONED DNS`;
 both are answered by the NodeMaven route, which `setup` retries by itself.
 TEST_PLAN steps I and K run the deep probe on the Mac.
+
+**f. NodeMaven only through Mullvad (run 31/32).** The user demand:
+"we should never directly connect to nodemaven, only through Mullvad."
+The data plane always did (Surge's `underlying-proxy=Mullvad`); the
+tool's OWN probes were the exception. Now, whenever Surge's listener
+answers on `127.0.0.1:6152`:
+
+- the NodeMaven credential check (`setup` preflight, `verify [3/3]`,
+  `rotate` post-check, `config init`) rides a local CONNECT forwarder
+  through Surge, so the SOCKS5 conversation exits via Mullvad exactly
+  like the data plane. The log says
+  `route: NodeMaven through Surge (127.0.0.1:6152) → Mullvad`;
+- a definitive gateway answer (auth ok / auth refused) is FINAL — a
+  refused password is never retried directly;
+- the trusted DoH view and every API route try Surge first;
+- `doctor --network` adds `Surge 6152 (via Mullvad)` and
+  `NodeMaven via Mullvad` routes.
+
+**The bootstrap exception.** The first `setup` on a machine has no
+tunnel yet — Surge is not running the profile, so there is nothing to
+ride. A transport failure through the tunnel, or no listener at all,
+falls back to the DIRECT dial, explicitly labeled:
+
+```
+  route: direct to NodeMaven (bootstrap path — no usable Surge listener)
+```
+
+That is the paradox's only solution: the chain cannot be built without
+credentials, and the credentials cannot be checked through a chain that
+does not exist yet. Once Surge is up, no command dials NodeMaven
+directly by default. Live proof: TEST_PLAN step L.
 
 ## 11. Typing the flags once (`surgechain config`)
 
@@ -539,9 +582,10 @@ Then, in this order:
    through the tunnel,⁢ `[3/3]` proves NodeMaven. A loaded LaunchAgent isn't a
    running shim - `service status` now prints the `lsof` line that settles it.‭
 5. Only then activate the profile in Surge.‬
-5. Day to day,⁢ while the chain is up,︇ the API is reachable through Surge:
-   `surgechain rotate --api-proxy http://127.0.0.1:6152` (setup tries that
-   proxy on its own when both other routes fail).⁡
+5. Day to day, while the chain is up, the API and the NodeMaven check
+   ride Surge **automatically** (direct → Surge → NodeMaven-bootstrap);
+   no `--api-proxy` flag is needed. `verify`'s `[3/3]` line says
+   "through Mullvad when Surge is up" and prints the route it took.
 
 ### 11c. "The API is unreachable" is usually three different things
 
