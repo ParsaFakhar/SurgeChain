@@ -1,11 +1,11 @@
 # TEST_PLAN — what the Linux sandbox cannot run
 
-Run 25 Linux results (all green, crate 2.3.0, rustc 1.101.0):
-`cargo build --release` OK; `cargo test --release` **296 passed / 0 failed**;
+Run 32 Linux results (all green, crate 2.3.0, rustc 1.101.0):
+`cargo build --release` OK; `cargo test --release` **341 passed / 0 failed**;
 `cargo clippy --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 The shim overflow test passes on a kernel with `tcp_wmem` max 4 MB (24 MB flood).
 (Run 19: 247; run 21: 255; run 22: 274 → 278; run 23: 288; run 24: 293;
-run 25: 296.)
+run 25: 296; run 28: 306; run 30: 318 → 330; run 32: 341.)
 
 Everything below needs macOS (launchd, lsof, Surge) or live credentials.
 Run them in order on the Mac; each step says what to expect. The historical
@@ -299,6 +299,60 @@ tail -40 ~/.surgechain/bridge.log
 # --mullvad-location 'Sweden/Gothenburg'` picks another (RUNBOOK §10b).
 ```
 
+## L. Run 31–32 fixes on the Mac (routed NodeMaven check, Surge-first routes, profile recovery)
+
+Prereq: the new build installed (step K.1), a working `state.json`, Surge
+running with the surgechain profile ACTIVE (Enhanced Mode ON), the Mullvad
+app QUIT (RUNBOOK §0).
+
+```bash
+# 1. The routed NodeMaven check (slice 45) — verify [3/3] through the chain:
+surgechain verify
+# expect:
+#   [3/3] NodeMaven credentials (through Mullvad when Surge is up)
+#   route: NodeMaven through Surge (127.0.0.1:6152) → Mullvad
+#   ✓ NodeMaven reachable, exit IP … GB … BT
+# The exit IP must still be the UK residential one (the check rides
+# Mullvad → NodeMaven, exactly like the data plane).
+
+# 2. Auth-final: a WRONG password must NOT be retried directly:
+surgechain config init   # enter a deliberately wrong NodeMaven password
+# expect: route: NodeMaven through Surge … then the auth refusal, and
+# NO "retrying directly (bootstrap path)" line after an Auth result.
+# Restore the right password afterwards (config init again).
+
+# 3. Bootstrap labels: quit Surge (or deactivate the profile), then:
+surgechain verify
+# expect: "route: direct to NodeMaven (bootstrap path — no usable Surge
+# listener)" and the [3/3] check still passing directly. Restart Surge.
+
+# 4. Surge-first API routes (slice 45) with the chain up:
+surgechain doctor --network
+# expect routes: direct, "Surge 6152 (via Mullvad)", "NodeMaven via
+# Mullvad" (the CONNECT forwarder), then the labeled direct NodeMaven
+# bootstrap routes; the trusted DoH view says via "Surge (Mullvad)".
+surgechain devices
+# on a network where direct dies: "Surge's HTTP proxy answers on
+# http://127.0.0.1:6152 - trying it (exits via Mullvad)" BEFORE any
+# NodeMaven-direct retry.
+
+# 5. Transport-fallback label: with Surge up but the profile's Mullvad
+# leg BROKEN (e.g. stop the shim: surgechain service stop), verify:
+# expect "through the tunnel: … — retrying directly (bootstrap path)"
+# then the direct result. Restart the shim (service start) afterwards.
+
+# 6. Profile-corruption recovery rehearsal (slice 42, the field bug):
+cp ~/Library/Application\ Support/Surge/Profiles/Test.conf /tmp/Test.conf.safe
+# delete ONE closing marker line ("# <<< surgechain managed block") in the
+# profile with an editor, then:
+surgechain relay
+# expect: a loud warning that the managed block is corrupt, a backup of
+# the corrupted file, a rebuild from the newest clean .bak-* backup,
+# state.json + profile + shim all pointing at the SAME new relay, and a
+# working chain afterwards (verify). Restore /tmp/Test.conf.safe if the
+# rehearsal is not wanted on the live profile.
+```
+
 ## Still unverified after this plan
 
 - Real hostile-network behavior (ISP/DPI filtering) — only the user's network
@@ -323,3 +377,12 @@ tail -40 ~/.surgechain/bridge.log
   the empty-account registration against the live API; the current code's
   NodeMaven relay fetch and verify handshake on that network (the
   transcript's timeouts were the OLD binary's).
+- Run 31–32 (L): the routed NodeMaven check through the REAL Surge listener
+  and Mullvad leg (the sandbox used a fake CONNECT proxy + fake SOCKS5
+  gateway on 6152); Auth-final and the transport-fallback/bootstrap labels
+  on live failures; the Surge-first API/DoH routes against the real
+  filtering; the corrupt-profile rebuild from a real Surge-mangled file
+  (the sandbox rehearsal synthesized the corruption).
+- The §12 Surge settings checklist values on the user's Surge version
+  (vif-lockdown is 6.13+ beta; the DNS-section defaults were read from the
+  official manual, not measured on his Mac).
