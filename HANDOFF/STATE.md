@@ -556,29 +556,42 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     tests/nm_route.rs. Live UDP-relay behavior (dashboard toggle, source
     validation, Enhanced-Mode datagram path) is macOS-only (TEST_PLAN,
     slice 53).
-52. IN PROGRESS (run 36; RESEARCH DONE — findings in Notes) — TLS-
-    fingerprint research write-up (ips.al/tls "linux/android" on macOS):
-    the site's OS guess is TCP JA4T, not TLS; a residential SOCKS5 exit's
-    TCP fingerprint replaces the client's (confirmed); the TLS ClientHello
-    passes end-to-end unchanged (keep MITM off); no macOS-TCP lever exists
-    with a residential exit. Deliver: SOURCES rows + RUNBOOK §13 guidance;
-    NO code change (no feasible lever). Files: HANDOFF/SOURCES.md,
-    RUNBOOK.md, HANDOFF/STATE.md.
-53. TODO (run 33) — final write-up, last slice: RUNBOOK + TEST_PLAN
-    run-33 steps, CHANGELOG, SOURCES audit row, FINAL.md rewrite, STATE.
-    Deliverable: docs + exact macOS commands (no Linux binary hand-off).
+52. DONE (run 36; research-only, no code changed; checks green: build OK,
+    377/0, clippy/fmt clean) — TLS-fingerprint research write-up: the
+    ips.al/tls "linux/android" line is the **JA4T TCP OS guess** (SYN
+    window/options/MSS/scale), NOT a TLS verdict — it shows the NodeMaven
+    residential exit peer's OS (Android/Linux peers common; PROBABLE
+    attribution, CONFIRMED proxy mechanism per FoxIO + the site's own
+    docs). The TLS ClientHello passes end-to-end unchanged (SOCKS5/WG/shim
+    carry bytes; Chrome's hello is near-identical across OSes anyway) →
+    "Chromium" guess is correct; keep MITM OFF (Surge re-originates TLS
+    only for [MITM] hostnames; the tool preserves but never enables MITM).
+    The RTT-gap + MTU checks flag any multi-hop chain regardless of OS.
+    NO macOS-TCP lever exists with a residential SOCKS5 exit (no OS
+    targeting at NodeMaven; a pure Mullvad tunnel preserves the Mac's SYN
+    but loses the UK residential IP); UA spoofing refused per task
+    constraints. Deliverables: 4 SOURCES rows (2b62835) + RUNBOOK §13a–d
+    (b08db65). Files: HANDOFF/SOURCES.md, RUNBOOK.md, HANDOFF/STATE.md.
+53. TODO (run 33) — final write-up, last slice: RUNBOOK §12b DNS rows
+    refreshed for the slice-50 leak-guard rendering (found stale run 36:
+    encrypted-dns-server/hijack-dns are now MANAGED defaults, not "leave
+    unset") + §11 verify [4/4] mention; TEST_PLAN run-36 header (377) +
+    step M (leak-guard + UDP-relay + fingerprint expectations on the Mac)
+    + unverified items; CHANGELOG runs 33–36; SOURCES audit row; FINAL.md
+    rewrite; STATE. Deliverable: docs + exact macOS commands (no Linux
+    binary hand-off).
 
 ## NEXT ACTION
 
-Slice 52: TLS-fingerprint research write-up — SOURCES rows (ips.al/tls's
-own mechanism description, FoxIO JA4T, ip2geo passive OS fingerprinting,
-Surge MITM manual) + RUNBOOK §13 guidance: what the site actually measures
-(TCP JA4T vs TLS JA3/JA4 vs HTTP/2 vs RTT gap), why "Linux/Android" is the
-residential exit's TCP stack and NOT a TLS verdict, why the TLS fingerprint
-already passes and must be kept (MITM off), and why no macOS-TCP lever
-exists with a residential SOCKS5 exit. Research DONE this run (Notes);
-no code change expected. Then slice 53 (final write-up).
-Outstanding USER actions: macOS build + TEST_PLAN A–L, RUNBOOK §12b
+Slice 53 (final write-up, last slice): RUNBOOK §12b DNS rows refreshed for
+the slice-50 leak-guard rendering + §11 verify [4/4] mention; TEST_PLAN
+run-36 header (377 tests) + step M (leak-guard DoH egress geo, WebRTC
+srflx, UDP-relay [4/4] live, dashboard toggle, fingerprint expectations
+per §13d) + unverified items; CHANGELOG runs 33–36 section; SOURCES run-36
+final audit row; FINAL.md rewritten for runs 33–36; STATE done + PROJECT
+COMPLETE. Deliverable: docs + exact macOS commands in the chat reply (no
+Linux binary hand-off — the user builds on macOS).
+Outstanding USER actions: macOS build + TEST_PLAN A–M, RUNBOOK §12b
 checklist, NodeMaven dashboard → Residential & Mobile → Proxy Setup →
 Authentication → Residential card → Protocol SOCKS5 → "Enable UDP
 support" (required for WebRTC UDP to ride the residential exit; the tool
