@@ -1,37 +1,31 @@
-# STATE — Run 29
+# STATE — Run 30
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
-## Session-start audit (run 29, confirmed from git + checks)
+## Session-start audit (run 30, confirmed from git + checks)
 
 - Last `done:` = e6b4d08 (slice 42). Unchecked range e6b4d08..HEAD:
-  8dee12c (slice-43 declaration, STATE.md only — NO code yet) and dff1e6d
-  (user commit "adding notes to LAST_RUN" that actually EMPTIED
-  LAST_RUN.md, -525 lines). HANDOFF-only → nothing to repair in code.
-- LAST_RUN.md is now EMPTY (0 bytes, user-owned; never edited by agent).
-  The previous 524-line version lives in git at 27d1849; re-read from
-  there. Its demands are already slices 43–47; the emptying adds no new
-  demand. Confirmed in that transcript: `devices` prompted "Mullvad
-  account number (16 digits)" then died on a bare direct dial
-  (auth/v1/token, Connection refused) with no fallback; "remove the
-  asking … you should already have the info from the setup command";
-  "we should never directly connect to nodemaven, only through Mullvad";
-  Mullvad rotation on another server in the same location / country
-  argument; Surge DNS timeout 10.64.0.1:53 + settings checklist request.
-- Fresh sandbox: toolchain installed via rustup (stable 1.101.0, same as
-  runs 27–28); cc + pgrep present; 8 GB RAM / 4 cores. Baseline green on
-  the UNCHECKED tree BEFORE any change: build OK, 306 tests / 0 failed,
-  clippy -D warnings clean, fmt clean.
-- Slice-43 code read (commands/mod.rs): account_or_ask today is
-  flag/env → ask ONLY (no state/config fallback); devices/evict build
-  Mullvad::with_defaults with the explicit --api-proxy or nothing
-  (direct only); locations calls mv.relays() direct with no cache and
-  no fallback. state.json HAS mullvad_account + full NodeMaven
-  credentials; config.json has mullvad_account/nm_user/nm_pass.
-  api_relays already implements direct → NodeMaven → Surge 6152 + cache
-  for the relay list; probe_api (Range bytes=0-0, cheap) exists.
+  8dee12c (slice-43 declaration, STATE only), dff1e6d (user emptied
+  LAST_RUN.md), ca9af98 (run-29 audit, STATE only), 43003e2 (slice-43
+  CODE, src/commands/mod.rs), 620e9db (6 unit tests), f6a4eb5
+  (tests/devices.rs, 6 binary tests), 9b4db44 (user LAST_RUN note: the
+  run-29 session was cut off AFTER claiming 318/0 green, BEFORE the
+  done commit / STATE update).
+- Slice-43 code + tests read in full: complete, nothing half-written.
+  account_or_ask = flag/env → state.json → config.json → prompt (last
+  resort); nm_proxy_from_dir = state full username → config base login;
+  api_client (devices/evict) = explicit --api-proxy alone, else cheap
+  probe_api (Range bytes=0-0, 12 s) per route direct → NodeMaven (saved
+  creds) → Surge 6152, first 2xx wins; locations = api_relays + outer
+  cache catch (also covers a dead explicit proxy).
+- LAST_RUN claim VERIFIED here on the unchecked tree BEFORE any change:
+  build OK, 318 tests / 0 failed (+12 vs slice-42's 306), clippy
+  -D warnings exit 0, fmt clean. Fresh sandbox: rustup stable 1.101.0,
+  cc + pgrep present, 8 GB RAM / 4 cores. Slice 43 marked DONE below.
+- The 524-line field transcript (git 27d1849) remains the demand source
+  for slices 44–47; the current LAST_RUN adds no new demand.
 
 ## Run-27 audit + field findings (basis for slices 42–47)
 
@@ -88,6 +82,10 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## Earlier audits (runs 20–28, compressed; details in SOURCES/FINAL/CHANGELOG)
 
+- Run 29: unchecked range HANDOFF-only (slice-43 declaration, no code;
+  user emptied LAST_RUN.md). Baseline 306/0 green. Implemented slice-43
+  code + tests in wip commits, claimed 318/0, cut off before the done
+  commit; run 30 verified the claim and landed the done commit.
 - Run 28: unchecked range = run-27 audit + slice-42 declaration + 9ef532a
   (slice-42 recovery code, no tests). Baseline 296/0 green. Slice 42
   landed complete (306/0): commit_conf_then_state, backup recovery,
@@ -292,18 +290,24 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     plausible source of the dropped marker. next_header now ignores
     headers inside managed regions. Files: src/commands/mod.rs,
     src/surge/mod.rs, tests/surge.rs (+6), tests/relay.rs (new, 4).
-43. IN PROGRESS (run 29; files: src/commands/mod.rs, tests/devices.rs new,
-    unit tests in commands/mod.rs) — saved account + API fallback for read
-    commands: account_or_ask falls back to state.json then config.json
-    before prompting; devices/evict get api_client (cheap probe_api per
-    route: direct → NodeMaven from state/config → Surge 6152; explicit
-    --api-proxy honored alone); locations reuses api_relays + cache.
-    User: "remove the asking for mullvad number". Run-29 audit: declared
-    in 8dee12c but NO code landed yet; design confirmed against the code
-    (see audit above). Tests: unit tests for the account precedence +
-    nm_proxy_from_dir; binary tests with a dead explicit --api-proxy
-    (offline, deterministic) for saved-account/no-prompt, config
-    fallback, no-account error, and locations-from-cache.
+43. DONE (run 30; code landed in run-29 wip 43003e2/620e9db/f6a4eb5,
+    audited + checks green here: 318 tests (+12), clippy/fmt clean) —
+    saved account + API fallback for read commands (field: `devices`
+    prompted for the account although setup saved it, then died on a
+    bare direct dial): account_or_ask = flag/env → state.json →
+    config.json → prompt (LAST resort, empty strings skipped);
+    nm_proxy_from_dir = state full username → config base login → None;
+    api_client for devices/evict = explicit --api-proxy honored ALONE,
+    else cheap probe_api (Range bytes=0-0, 12 s) per route direct →
+    NodeMaven (saved creds) → Surge 6152, first 2xx wins, block page
+    (non-2xx) = next route; locations = api_relays + cache fallback
+    (outer catch also covers a dead explicit proxy). Files:
+    src/commands/mod.rs (+6 unit tests: account precedence, nm_proxy
+    precedence), tests/devices.rs (new, 6 offline binary tests: saved
+    account no prompt, config fallback, no-account error names the
+    flag, evict too, dead explicit proxy alone, locations from cache /
+    keeps API error without cache). Live route-switching is macOS/live
+    API only (TEST_PLAN).
 44. TODO — Mullvad server rotation: pick ANOTHER server in the SAME
     location (e.g. a different Norway/Oslo relay), with an optional
     country/location change; reuse the relay plumbing + cache. Files:
@@ -324,15 +328,18 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Implement slice 43 in src/commands/mod.rs: (1) account_or_ask: flag/env →
-state.json mullvad_account → config.json mullvad_account → ask (prompt is
-the LAST resort); (2) nm_proxy_from_dir: full username from state.json,
-else base login from config.json; (3) api_client for devices/evict:
-explicit --api-proxy alone, else cheap probe_api (12 s) per route direct →
-NodeMaven → Surge 6152, return a with_defaults client on the first 2xx;
-(4) locations: api_relays(dir, None, api_proxy, nm_proxy_from_dir) so the
-cache fallback works. Then tests/devices.rs + unit tests, full checks,
-done commit. Then 44 (Mullvad rotate), 45 (NodeMaven routing), 46
+Implement slice 44 (Mullvad rotation on ANOTHER server). Design:
+src/relay.rs gains pick_relay_avoiding(data, want, rng, avoid:
+Option<&str>); pick_relay becomes a wrapper (avoid=None, setup unchanged).
+relay() passes avoid=Some(s.relay.hostname). Rules: an explicit hostname
+request wins over avoidance (user asked for that exact server); after
+excluding the current hostname, an empty location pool widens to the same
+COUNTRY with a loud warning; a country with only that one active relay
+keeps it with a warning (rotation impossible, honest). Country/location
+change already exists: --mullvad-location. Unit tests with the injected
+RNG (different server same location, explicit hostname honored, widen to
+country, single-relay country keeps, any-pool avoids too). Then full
+checks, done commit. Then 45 (NodeMaven only through Mullvad), 46
 (research + Surge checklist), 47 (final write-up). Outstanding USER
 actions: TEST_PLAN I/J/K + the new run-27 steps; credential rotation +
 history purge (security).
@@ -345,9 +352,11 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
-Run 29: fresh sandbox — toolchain installed via rustup (stable 1.101.0);
-baseline green on the unchecked tree (306/0, clippy/fmt clean) before any
-change. Run 28: fresh sandbox — toolchain reinstalled via rustup (stable
+Run 30: fresh sandbox — toolchain installed via rustup (stable 1.101.0);
+baseline green on the unchecked tree (318/0, clippy/fmt clean) before any
+change; slice 43 done commit landed. Run 29: fresh sandbox — toolchain
+installed via rustup (stable 1.101.0); baseline green on the unchecked
+tree (306/0, clippy/fmt clean) before any change. Run 28: fresh sandbox — toolchain reinstalled via rustup (stable
 1.101.0); baseline green on the unchecked tree (296/0, clippy/fmt clean)
 before any change. Slice 42 landed: 306/0 (+10), clippy/fmt clean. Run 27: baseline green at session start (296 tests / 0 failed,
 clippy/fmt clean, stable 1.101.0); unchecked range was the user's LAST_RUN
@@ -368,6 +377,10 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
 ## Notes
 
+- Run 30: the cut-off pattern again — run 29's chat claimed "318/0, marking
+  DONE" but no done commit exists; the CODE was pushed (wip), so only the
+  verification + STATE update were lost. Re-ran all checks here before
+  trusting the claim (protocol: chat is not evidence).
 - Run 29: LAST_RUN.md was EMPTIED by the user (dff1e6d). Treated as
   user-owned: not edited, not restored. The previous content is in git
   (27d1849) and its demands are slices 43–47; nothing new to add.
