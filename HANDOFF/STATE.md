@@ -1,8 +1,24 @@
-# STATE — Run 36
+# STATE — Run 37
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
+
+## Session-start audit (run 37)
+
+- Last `done:` = 4a96e96 (slice 53, PROJECT COMPLETE run 36) = HEAD.
+  Unchecked range: EMPTY — no commits after the last done commit, working
+  tree clean at clone. LAST_RUN.md still 0 bytes (user-owned, untouched,
+  no new demands). Nothing to repair; project stays COMPLETE.
+- Re-verified the run-36 green claim on the SAME tree in a fresh sandbox
+  (rustup stable 1.101.0; cc + pgrep present; 8 GB / 4 cores): release
+  build OK (`surgechain 2.3.0`), **377 tests / 0 failed**, clippy
+  `--all-targets -D warnings` exit 0, `cargo fmt --check` exit 0.
+  CONFIRMED — no code or doc change needed.
+- NEXT ACTION unchanged: PROJECT COMPLETE; only the user actions below
+  remain (macOS build + TEST_PLAN A–M, NodeMaven UDP toggle, credential
+  rotation + history purge). Exact macOS commands re-issued in the
+  run-37 chat reply (the run-36 reply was lost to the cut-off).
 
 ## Session-start audit (run 36)
 
@@ -589,10 +605,10 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-PROJECT COMPLETE (run 36, slice 53). All slices 1–53 DONE; checks green
-on the final tree (build OK, 377/0, clippy -D warnings clean, fmt clean,
-stable 1.101.0). Nothing left for the agent unless the user reopens with
-new field results.
+PROJECT COMPLETE (run 36, slice 53; re-verified run 37 on the same tree:
+build OK, 377/0, clippy -D warnings clean, fmt clean, stable 1.101.0).
+All slices 1–53 DONE. Nothing left for the agent unless the user reopens
+with new field results.
 Outstanding USER actions: macOS build + TEST_PLAN A–M (expect 377 on
 macOS too), RUNBOOK §12b checklist, NodeMaven dashboard → Residential &
 Mobile → Proxy Setup → Authentication → Residential card → Protocol
@@ -609,6 +625,9 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
+Run 37: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
+4 cores. No unchecked work (HEAD = the slice-53 done commit); all checks
+re-run green on the final tree (build OK, 377/0, clippy/fmt exit 0).
 Run 36: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
 4 cores. Unchecked tree baseline: build OK, 373/0, clippy clean, fmt
 FAILED (7 diffs) → rustfmt fix 1d76cdf + two bug fixes (be898e7/c32d353/
