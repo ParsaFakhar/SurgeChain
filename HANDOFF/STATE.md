@@ -748,7 +748,7 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     (macOS test fix, stale-pin fall-through, Thunderbird, full --proxy /
     HTTP mode, sticky rotate, Multilogin, HTTP-mode WebRTC) + run-38
     unverified items.
-61. TODO — final write-up: RUNBOOK (§12/§13 + Thunderbird/HTTP/proxy-format),
+61. IN PROGRESS — final write-up: RUNBOOK (§12/§13 + Thunderbird/HTTP/proxy-format),
     TEST_PLAN (macOS fixes + new features), CHANGELOG run 38, FINAL.md,
     SOURCES audit row, STATE done. Last slice.
 
