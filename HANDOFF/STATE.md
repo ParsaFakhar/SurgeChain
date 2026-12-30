@@ -726,7 +726,7 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     idempotent, socks5 has none) + ownership assertions. Files:
     src/surge/mod.rs, src/commands/mod.rs, tests/surge.rs. Live macOS proof
     → TEST_PLAN (61).
-59. TODO — research (demand 2): can any library make the TCP/JA4T
+59. IN PROGRESS — research (demand 2): can any library make the TCP/JA4T
     handshake "perfect macOS" through the residential exit? Re-confirm
     slice 52 with library specifics (uTLS/curl-impersonate/curl_cffi =
     TLS only; the exit's kernel owns the SYN). SOURCES rows + RUNBOOK §13e
