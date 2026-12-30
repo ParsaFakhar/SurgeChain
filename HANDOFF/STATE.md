@@ -713,7 +713,7 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     Files: src/nodemaven/mod.rs, src/state.rs, src/cli.rs, src/surge/mod.rs,
     src/commands/mod.rs, tests/proxy.rs (new), tests/state.rs. UDP/WebRTC
     routing in HTTP mode is slice 58. Live macOS proof → TEST_PLAN (61).
-58. TODO — HTTP-mode UDP/WebRTC routing (slice 57 makes TCP HTTP mode
+58. IN PROGRESS — HTTP-mode UDP/WebRTC routing (slice 57 makes TCP HTTP mode
     usable; http/https proxies carry no UDP — Surge manual): add a SOCKS5
     UDP sibling `NodeMaven-GB-UDP = socks5,…,1080,…,udp-relay=true,
     underlying-proxy=Mullvad` + `PROTOCOL,STUN,NodeMaven-GB-UDP` rule so
