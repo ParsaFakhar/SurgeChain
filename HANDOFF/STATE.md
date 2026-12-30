@@ -654,7 +654,7 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 54. DONE (run 38) — session-start audit above + baseline 377/0 green on
     the unchanged code; LAST_RUN claims verified by code read; new demands
     sliced 55–61. Reopened by the user's field results, not by code drift.
-55. TODO — macOS field bugfixes: (a) install test canonicalizes the
+55. IN PROGRESS — macOS field bugfixes: (a) install test canonicalizes the
     expected path (test-only); (b) udp.rs iterates ALL pinned/resolved
     candidates through the SOCKS5 exchange, maps WouldBlock/TimedOut to an
     honest "accepted TCP, no SOCKS5 answer within Ns" detail, resets
