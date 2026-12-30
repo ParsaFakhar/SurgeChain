@@ -686,7 +686,7 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     listener" (nm_route label assertion updated). Files: src/install.rs,
     src/net/udp.rs, src/commands/mod.rs, tests/udp.rs, tests/nm_route.rs.
     Live macOS proof → TEST_PLAN (slice 61).
-56. TODO — Thunderbird rides the residential exit: default PROCESS-NAME
+56. IN PROGRESS — Thunderbird rides the residential exit: default PROCESS-NAME
     rule becomes Chrome + Thunderbird (/Applications/Thunderbird.app/,
     include-children); --process-rule override still replaces. File:
     src/surge/mod.rs + tests. Surge semantics from existing SOURCES.
