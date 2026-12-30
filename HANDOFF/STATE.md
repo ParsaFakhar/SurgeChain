@@ -52,6 +52,15 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
   guide + Surge http/https/h2-connect manual + PROTOCOL,STUN rule — see
   Notes (run 38).
 - NEXT ACTION: slice 55 (macOS field bugfixes).
+- TAKEOVER (this session): a second run-38 audit commit was prepared
+  locally in a fresh clone before the pushed audit above was noticed;
+  its push was rejected (branch moved), merge-tree confirmed a STATE.md
+  conflict. The user declared THIS the only session (the stray commits
+  were a mistake around the credential-leak nuking) and gave full
+  conflict authority. The redundant UNPUSHED local audit was dropped
+  (reset to origin/main; the pushed audit supersedes it — same findings
+  plus baseline + label bug + research). No published history touched.
+  Baseline re-verified by this session below before any code edit.
 
 ## Session-start audit (run 37)
 
