@@ -1,8 +1,57 @@
-# STATE — Run 37
+# STATE — Run 38
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
+
+## Session-start audit (run 38)
+
+- Last `done:` = 969f846 (run-37 audit). Unchecked range 969f846..HEAD =
+  6231b33 + c4a85d1 (user rewrote LAST_RUN.md: field transcripts + 3 new
+  demands) + 04b94e1 ("Scrub LAST_RUN.md" — an EMPTY commit, no diff).
+  HANDOFF-only → no code to repair. Code identical to the run-37 verified
+  tree. LAST_RUN is user-owned: not edited.
+- Baseline re-run this run (fresh sandbox, rustup stable 1.101.0; cc +
+  pgrep present; 8 GB / 4 cores): build OK, **377/0**, clippy -D warnings
+  exit 0, fmt exit 0 — green BEFORE any change.
+- LAST_RUN claims CHECKED by code read (macOS-only symptoms, cannot run
+  here; labelled):
+  (1) CONFIRMED test bug: `install::tests::first_on_path_picks_the_earliest_executable_copy`
+      compares `first_on_path_in` (which `fs::canonicalize`s) against the
+      raw tempdir path; on macOS `/var/folders/…` canonicalizes to
+      `/private/var/folders/…` → the field's left≠right. Test-only fix.
+  (2) PROBABLE [4/4] macOS failure ("os error 35" EAGAIN): `udp.rs` dials
+      the FIRST TCP-connectable candidate and runs the SOCKS5 exchange on
+      it only; a stale pinned IP that accepts TCP but never answers the
+      greeting times out → read_exact EAGAIN → mislabeled Network "no TCP
+      answer". Run 1 had ONE pinned IP (51.81.116.177); run 2 had five and
+      worked. Fix: iterate candidates through the exchange + map
+      WouldBlock/TimedOut to an honest "accepted TCP, no SOCKS5 answer"
+      detail + reset nonblocking after connect_timeout.
+  (3) CONFIRMED label bug: `api_client`/`api_relays` print "bootstrap path:
+      no usable Surge listener" even when Surge's listener ANSWERED but its
+      tunnel route failed (the `devices` transcript shows both lines).
+  (4) "Mullvad didn't connect in Surge at all" (run 1, Oslo): shim handshake
+      + tunnel DNS were OK; run 2 (Berlin) worked and Surge's listener was
+      up. PROBABLE profile-not-reloaded/activated or a congested Oslo
+      tcp2udp relay — not reproducible here; diagnosis + TEST_PLAN step.
+- NEW demands (LAST_RUN 2026-12-30) → slices 56–59:
+  (1) Thunderbird must ride the same residential IP as Chrome → slice 56.
+  (2) Research a library to make the TCP/JA4T handshake "perfect macOS"
+      → slice 59 (research-first; slice-52 verdict stands, re-confirmed).
+  (3) Accept a full proxy string `host:port:user:pass` (HTTP 8080 for
+      Multilogin), parse the NodeMaven username tokens (country/zip/sid/
+      speed/norotate/filter), keep the template on `rotate` (new sid,
+      sticky norotate login) → slices 57 (parse+persist+rotate) + 58 (HTTP
+      mode rendering/checks/UDP routing).
+- SECURITY unchanged: LAST_RUN still contains a real-looking NodeMaven
+  password (6×) and a 16-digit Mullvad account; the "scrub" commit changed
+  nothing. Rotation + history purge remain USER actions (35ca652). Agent
+  files/replies use placeholders only.
+- Research this run (rows land with slice 59): scrapfly TCP/IP-fingerprint
+  guide + Surge http/https/h2-connect manual + PROTOCOL,STUN rule — see
+  Notes (run 38).
+- NEXT ACTION: slice 55 (macOS field bugfixes).
 
 ## Session-start audit (run 37)
 
@@ -602,20 +651,60 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     clean, fmt clean; no code changed since the slice-51 fixes. NO
     binary deliverable (user builds on macOS); exact commands in the
     chat reply. PROJECT COMPLETE.
+54. DONE (run 38) — session-start audit above + baseline 377/0 green on
+    the unchanged code; LAST_RUN claims verified by code read; new demands
+    sliced 55–61. Reopened by the user's field results, not by code drift.
+55. TODO — macOS field bugfixes: (a) install test canonicalizes the
+    expected path (test-only); (b) udp.rs iterates ALL pinned/resolved
+    candidates through the SOCKS5 exchange, maps WouldBlock/TimedOut to an
+    honest "accepted TCP, no SOCKS5 answer within Ns" detail, resets
+    nonblocking after connect_timeout; (c) api_client/api_relays fallback
+    label distinguishes "Surge listener answered but its tunnel route
+    failed" from "no usable Surge listener". Files: src/install.rs,
+    src/net/udp.rs, src/commands/mod.rs, tests/udp_relay.rs (or unit).
+    macOS-only symptoms → TEST_PLAN step; Linux checks must stay green.
+56. TODO — Thunderbird rides the residential exit: default PROCESS-NAME
+    rule becomes Chrome + Thunderbird (/Applications/Thunderbird.app/,
+    include-children); --process-rule override still replaces. File:
+    src/surge/mod.rs + tests. Surge semantics from existing SOURCES.
+57. TODO — full-proxy input `--proxy host:port:user:pass`: parse the
+    NodeMaven username tokens back into Location + UsernameOptions
+    (country/region/city/zip/isp/sid/ttl/filter/speed/norotate/type/ipv4);
+    persist the options in state so `rotate` keeps the template and only
+    swaps sid (sticky norotate login). SOCKS5 path first. Files:
+    src/nodemaven/mod.rs (parser), src/cli.rs (--proxy), src/state.rs
+    (options), src/commands/mod.rs (setup/rotate), src/config.rs + tests.
+58. TODO — HTTP proxy mode (port 8080, Multilogin): Surge [Proxy]
+    `NodeMaven-GB = http,…,8080,user,pass,underlying-proxy=Mullvad` +
+    a SOCKS5 UDP sibling `NodeMaven-GB-UDP = socks5,…,1080,…,udp-relay=true`
+    + `PROTOCOL,STUN,NodeMaven-GB-UDP` rule (http/https types carry no UDP —
+    Surge manual); [3/4] check via http proxy; [4/4] via the sibling SOCKS5
+    (same creds = same exit, user-confirmed). Files: src/surge/mod.rs,
+    src/nodemaven/mod.rs (http check), src/commands/mod.rs, src/net/udp.rs
+    wiring + tests.
+59. TODO — research (demand 2): can any library make the TCP/JA4T
+    handshake "perfect macOS" through the residential exit? Re-confirm
+    slice 52 with library specifics (uTLS/curl-impersonate/curl_cffi =
+    TLS only; the exit's kernel owns the SYN). SOURCES rows + RUNBOOK §13e
+    honest verdict + the only real levers (provider-side OS spoofing /
+    self-hosted macOS exit). Research-only, no code.
+60. TODO — "Mullvad didn't connect in Surge" first-attempt diagnosis
+    (probable profile-not-active / congested Oslo relay; run 2 worked) +
+    TEST_PLAN step + RUNBOOK §9 note. Docs.
+61. TODO — final write-up: RUNBOOK (§12/§13 + Thunderbird/HTTP/proxy-format),
+    TEST_PLAN (macOS fixes + new features), CHANGELOG run 38, FINAL.md,
+    SOURCES audit row, STATE done. Last slice.
 
 ## NEXT ACTION
 
-PROJECT COMPLETE (run 36, slice 53; re-verified run 37 on the same tree:
-build OK, 377/0, clippy -D warnings clean, fmt clean, stable 1.101.0).
-All slices 1–53 DONE. Nothing left for the agent unless the user reopens
-with new field results.
-Outstanding USER actions: macOS build + TEST_PLAN A–M (expect 377 on
-macOS too), RUNBOOK §12b checklist, NodeMaven dashboard → Residential &
-Mobile → Proxy Setup → Authentication → Residential card → Protocol
-SOCKS5 → "Enable UDP support" (required for WebRTC UDP to ride the
-residential exit; the tool cannot toggle it — verify [4/4] proves it),
-credential rotation + history purge (35ca652). Exact pull/build/install/
-run commands are in the run-36 chat reply.
+Slice 55 (macOS field bugfixes: install test canonicalization, udp.rs
+candidate iteration + EAGAIN mapping, route fallback label). Then 56
+Thunderbird, 57 --proxy parse+persist+rotate, 58 HTTP mode, 59 research,
+60 diagnosis, 61 write-up.
+Outstanding USER actions (unchanged): macOS build + TEST_PLAN A–M,
+NodeMaven dashboard "Enable UDP support" toggle, credential rotation +
+history purge (35ca652 — the run-38 "scrub" commit was empty; the
+NodeMaven password is still in LAST_RUN and history).
 
 ## How to check (fresh sandbox)
 
@@ -625,6 +714,11 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
+Run 38: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
+4 cores. Unchecked range HANDOFF-only (user LAST_RUN rewrite + an empty
+"scrub" commit); code identical to run 37. Baseline re-run green BEFORE
+any change (build OK, 377/0, clippy/fmt exit 0). macOS-only field bugs
+verified by code read; their live proof is in TEST_PLAN.
 Run 37: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
 4 cores. No unchecked work (HEAD = the slice-53 done commit); all checks
 re-run green on the final tree (build OK, 377/0, clippy/fmt exit 0).
@@ -676,6 +770,34 @@ filtering) cannot run here; steps in HANDOFF/TEST_PLAN.md.
 
 ## Notes
 
+- Run 38, RESEARCH FINDINGS (rows land with slice 59; labels per PROTOCOL):
+  (a) CONFIRMED (scrapfly TCP/IP-fingerprint guide, Oct 2026 + FoxIO JA4T):
+      a forward proxy TERMINATES the client TCP connection and opens a new
+      one from its own machine; the target sees the EXIT's SYN, never the
+      client's. "curl-impersonate fixes TLS, not TCP … it can't rewrite the
+      SYN packet your kernel sends." uTLS/curl_cffi/tls-impersonate-proxy
+      shape the ClientHello (JA3/JA4) only. macOS clean-path signature:
+      TTL 64, window 65535, options M,N,W,N,N,T,S,E,E (vs Linux
+      M,S,T,N,W, window 29200). NO client-side library changes the JA4T a
+      site sees through a residential SOCKS5/HTTP exit. The only levers:
+      provider-side OS/TCP spoofing on the exit host (NodeMaven documents
+      no OS targeting — slice 52), or a self-hosted macOS exit on a UK
+      residential line (out of scope). Demand 2 answer = slice 52 verdict,
+      re-confirmed with library specifics; not a tool bug.
+  (b) CONFIRMED (Surge manual policies/http.html): `http` and `https`
+      proxy types DO NOT support UDP relay; only `h2-connect` does
+      (opt-in udp-relay, RFC 9298 CONNECT-UDP, Mac 6.9.0+). HTTP proxy
+      line: `Name = http, host, port, username, password[, params]`,
+      underlying-proxy accepted. → HTTP mode needs a SOCKS5 sibling for
+      UDP.
+  (c) CONFIRMED (Surge manual rules/protocol-and-network.html):
+      `PROTOCOL,STUN` matches STUN packets specifically → route WebRTC
+      STUN to the SOCKS5 UDP sibling while TCP rides the http policy.
+  (d) User's own transcript CONFIRMS HTTP(8080) and SOCKS5(1080) with the
+      SAME username give the SAME exit IP (47.157.209.140) — the sibling
+      design holds. Field [4/4] run 2: UDP exit 109.145.53.80 ≠ TCP exit
+      86.140.185.233 but BOTH GB/BT (sticky substitution / separate UDP
+      pool — expected, warned, not a failure).
 - Run 36, slice-52 RESEARCH FINDINGS (rows land with slice 52; labels per
   protocol):
   * "linux/android" on ips.al/tls — CONFIRMED mechanism: the site's OS
