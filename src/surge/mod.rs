@@ -260,7 +260,7 @@ fn proxy_block(p: &ProfileParams) -> Vec<String> {
     } else {
         ""
     };
-    vec![
+    let mut v = vec![
         format!("{WG_POLICY_NAME} = wireguard, section-name=mullvad\n"),
         format!(
             "{} = {}, {}, {}, {}, {}{}, underlying-proxy={}, block-quic=adaptive\n",
@@ -273,7 +273,27 @@ fn proxy_block(p: &ProfileParams) -> Vec<String> {
             udp,
             WG_POLICY_NAME
         ),
-    ]
+    ];
+    // HTTP mode: the http policy carries no UDP, so WebRTC STUN needs a SOCKS5
+    // sibling on the gate's SOCKS5 port with the SAME credentials (same sticky
+    // exit, user-confirmed). PROTOCOL,STUN routes WebRTC to it (rule_block).
+    if p.nm_transport == crate::nodemaven::Transport::Http {
+        v.push(format!(
+            "{} = socks5, {}, {}, {}, {}, udp-relay=true, underlying-proxy={}, block-quic=adaptive\n",
+            udp_sibling_name(&p.nm_proxy_name),
+            p.nm_host,
+            crate::NODEMAVEN_SOCKS_PORT,
+            p.nm_username,
+            p.nm_password,
+            WG_POLICY_NAME
+        ));
+    }
+    v
+}
+
+/// The SOCKS5 UDP sibling policy name for an HTTP-mode NodeMaven policy.
+pub fn udp_sibling_name(proxy_name: &str) -> String {
+    format!("{proxy_name}-UDP")
 }
 
 fn wireguard_section(p: &ProfileParams) -> Vec<String> {
@@ -296,8 +316,20 @@ fn rule_block(p: &ProfileParams) -> Vec<String> {
     let mut v = vec![
         "# The obfuscator's TCP connection must go out directly, never into Mullvad.\n".into(),
         format!("IP-CIDR,{},DIRECT,no-resolve\n", p.relay_route()),
-        format!("{}\n", p.process_rule_or_default()),
     ];
+    // HTTP mode: WebRTC STUN must ride the SOCKS5 UDP sibling BEFORE the
+    // process rules send it to the (UDP-less) http policy, where the leak
+    // guard would REJECT it. Same credentials → same residential exit.
+    if p.nm_transport == crate::nodemaven::Transport::Http {
+        v.push(
+            "# WebRTC STUN rides the SOCKS5 UDP sibling (the http policy carries no UDP).\n".into(),
+        );
+        v.push(format!(
+            "PROTOCOL,STUN,{}\n",
+            udp_sibling_name(&p.nm_proxy_name)
+        ));
+    }
+    v.push(format!("{}\n", p.process_rule_or_default()));
     if p.leak_guard {
         v.push("# Encrypted DNS follows the rules (follow-outbound-mode=true) and rides\n".into());
         v.push("# the residential exit, like the browser's own Secure DNS traffic.\n".into());
@@ -483,6 +515,13 @@ fn is_owned_rule(t: &str, p: &ProfileParams) -> bool {
         return true;
     }
     if f.len() == 3 && f[0] == "PROTOCOL" && f[1] == "DOH" && f[2] == p.nm_proxy_name {
+        return true;
+    }
+    if f.len() == 3
+        && f[0] == "PROTOCOL"
+        && f[1] == "STUN"
+        && f[2] == udp_sibling_name(&p.nm_proxy_name)
+    {
         return true;
     }
     f.len() == 4
@@ -774,6 +813,8 @@ mod tests {
             "PROCESS-NAME,/Applications/Thunderbird.app/,NodeMaven-GB,include-children",
             &p
         ));
+        assert!(is_owned_rule("PROTOCOL,STUN,NodeMaven-GB-UDP", &p));
+        assert!(!is_owned_rule("PROTOCOL,STUN,OtherProxy-UDP", &p));
         assert!(!is_owned_rule(
             "PROCESS-NAME,/Applications/Safari.app/,OtherProxy",
             &p

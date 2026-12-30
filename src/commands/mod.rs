@@ -2372,14 +2372,26 @@ pub fn nm_check_routed_with_target_transport(
 /// IPs: through the forwarder the TCP peer is 127.0.0.1, not the gateway.
 fn udp_check_routed(nm: &state::NodeMavenState, timeout: Duration) -> crate::net::udp::UdpResult {
     use crate::net::udp::{self, UdpKind};
+    // UDP ASSOCIATE is SOCKS5-only. In HTTP mode the gate's SOCKS5 port (1080)
+    // is the UDP sibling — same credentials, same sticky exit (slice 58).
+    let udp_port = if nm.transport == nodemaven::Transport::Http {
+        crate::NODEMAVEN_SOCKS_PORT
+    } else {
+        nm.port
+    };
+    let sibling_note = if nm.transport == nodemaven::Transport::Http {
+        " (HTTP mode: UDP rides the SOCKS5 sibling :1080, same exit)"
+    } else {
+        ""
+    };
     let listener = surge_listener();
     let had_listener = listener.is_some();
     if let Some(upstream) = listener {
-        match crate::net::ConnectForwarder::spawn(upstream, &format!("{}:{}", nm.host, nm.port)) {
+        match crate::net::ConnectForwarder::spawn(upstream, &format!("{}:{}", nm.host, udp_port)) {
             Ok(fwd) => {
                 log::info(format!(
                     "  route: UDP ASSOCIATE through Surge ({upstream}) → Mullvad; datagrams \
-                     ride the VIF in Enhanced Mode"
+                     ride the VIF in Enhanced Mode{sibling_note}"
                 ));
                 let res = udp::check(
                     &nm.username,
@@ -2403,17 +2415,20 @@ fn udp_check_routed(nm: &state::NodeMavenState, timeout: Duration) -> crate::net
             )),
         }
     }
-    log::info(if had_listener {
-        "  route: direct to NodeMaven (Surge's listener answered but its tunnel route \
-         failed — bootstrap dial; is the profile active and the handshake up?)"
-    } else {
-        "  route: direct to NodeMaven (bootstrap path — no usable Surge listener)"
-    });
+    log::info(format!(
+        "{}{sibling_note}",
+        if had_listener {
+            "  route: direct to NodeMaven (Surge's listener answered but its tunnel route \
+             failed — bootstrap dial; is the profile active and the handshake up?)"
+        } else {
+            "  route: direct to NodeMaven (bootstrap path — no usable Surge listener)"
+        }
+    ));
     udp::check(
         &nm.username,
         &nm.password,
         &nm.host,
-        nm.port,
+        udp_port,
         &nm.host_ips,
         &nm.host_ips,
         timeout,

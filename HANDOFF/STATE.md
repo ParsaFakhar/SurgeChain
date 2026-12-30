@@ -713,15 +713,19 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     Files: src/nodemaven/mod.rs, src/state.rs, src/cli.rs, src/surge/mod.rs,
     src/commands/mod.rs, tests/proxy.rs (new), tests/state.rs. UDP/WebRTC
     routing in HTTP mode is slice 58. Live macOS proof → TEST_PLAN (61).
-58. IN PROGRESS — HTTP-mode UDP/WebRTC routing (slice 57 makes TCP HTTP mode
-    usable; http/https proxies carry no UDP — Surge manual): add a SOCKS5
-    UDP sibling `NodeMaven-GB-UDP = socks5,…,1080,…,udp-relay=true,
-    underlying-proxy=Mullvad` + `PROTOCOL,STUN,NodeMaven-GB-UDP` rule so
-    WebRTC STUN rides the residential exit while TCP rides the http policy;
-    [4/4] UDP check via the sibling SOCKS5 (same creds = same exit,
-    user-confirmed). Without this, HTTP-mode WebRTC UDP fail-closes (REJECT,
-    no leak). Files: src/surge/mod.rs, src/commands/mod.rs (udp_check_routed
-    sibling port), tests.
+58. DONE (run 38; checks green: build OK, 393/0 (+2), clippy/fmt clean) —
+    HTTP-mode UDP/WebRTC routing: in HTTP mode proxy_block adds a SOCKS5 UDP
+    sibling `<policy>-UDP = socks5,…,1080,…,udp-relay=true,underlying-proxy=
+    Mullvad` (same creds = same sticky exit) and rule_block adds
+    `PROTOCOL,STUN,<policy>-UDP` BEFORE the process rules so WebRTC STUN
+    rides the sibling, not the UDP-less http policy (which the leak guard
+    would REJECT). is_owned_rule recognizes the STUN rule (idempotent
+    takeover). udp_check_routed dials the gate's SOCKS5 port (1080) for
+    [4/4] in HTTP mode (UDP ASSOCIATE is SOCKS5-only), labeled. SOCKS5 mode
+    unchanged (no sibling/STUN rule). +2 surge tests (http sibling+STUN
+    idempotent, socks5 has none) + ownership assertions. Files:
+    src/surge/mod.rs, src/commands/mod.rs, tests/surge.rs. Live macOS proof
+    → TEST_PLAN (61).
 59. TODO — research (demand 2): can any library make the TCP/JA4T
     handshake "perfect macOS" through the residential exit? Re-confirm
     slice 52 with library specifics (uTLS/curl-impersonate/curl_cffi =
@@ -737,10 +741,9 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 58 (HTTP-mode UDP/WebRTC routing: SOCKS5 sibling policy +
-PROTOCOL,STUN rule + [4/4] via the sibling). Then 59 research write-up,
-60 diagnosis, 61 final write-up. Slices 55 (379/0), 56 (380/0), 57 (391/0)
-DONE.
+Slice 59 (research write-up: TCP-fingerprint libraries verdict → RUNBOOK
+§13e + SOURCES rows). Then 60 diagnosis docs, 61 final write-up. Slices
+55 (379/0), 56 (380/0), 57 (391/0), 58 (393/0) DONE.
 Outstanding USER actions (unchanged): macOS build + TEST_PLAN A–M,
 NodeMaven dashboard "Enable UDP support" toggle, credential rotation +
 history purge (35ca652 — the run-38 "scrub" commit was empty; the
@@ -759,8 +762,8 @@ Run 38: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
 "scrub" commit); code identical to run 37. Baseline re-run green BEFORE
 any change (build OK, 377/0, clippy/fmt exit 0). macOS-only field bugs
 verified by code read; their live proof is in TEST_PLAN. Slice 55 landed:
-379/0 (+2 UDP tests); slice 56: 380/0 (+1); slice 57: 391/0 (+11),
-clippy/fmt clean.
+379/0 (+2 UDP tests); slice 56: 380/0 (+1); slice 57: 391/0 (+11);
+slice 58: 393/0 (+2), clippy/fmt clean.
 Run 37: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
 4 cores. No unchecked work (HEAD = the slice-53 done commit); all checks
 re-run green on the final tree (build OK, 377/0, clippy/fmt exit 0).

@@ -584,3 +584,42 @@ fn guard_and_pin_survive_a_legacy_takeover_idempotently() {
     assert_eq!(count(&out, "gate.nodemaven.com = 203.0.113.7"), 1);
     assert_eq!(merge_profile(&out, &p).unwrap(), out);
 }
+
+#[test]
+fn http_mode_adds_a_socks5_udp_sibling_and_stun_rule_idempotently() {
+    let mut p = params();
+    p.nm_transport = surgechain::nodemaven::Transport::Http;
+    p.nm_port = 8080;
+    let out = render_full(&p).unwrap();
+    // The main policy is http (no udp-relay); the sibling is socks5 with it.
+    assert!(
+        out.contains("NodeMaven-GB = http, gate.nodemaven.com, 8080"),
+        "{out}"
+    );
+    assert!(
+        out.contains("NodeMaven-GB-UDP = socks5, gate.nodemaven.com, 1080"),
+        "{out}"
+    );
+    assert!(out.contains("PROTOCOL,STUN,NodeMaven-GB-UDP"), "{out}");
+    // STUN comes before the process rules so WebRTC rides the sibling, not
+    // the UDP-less http policy.
+    let stun = out.find("PROTOCOL,STUN").unwrap();
+    let chrome = out
+        .find("PROCESS-NAME,/Applications/Google Chrome.app/")
+        .unwrap();
+    assert!(stun < chrome, "STUN rule must precede the process rules");
+    // Idempotent re-render: exactly one sibling and one STUN rule.
+    let again = merge_profile(&out, &p).unwrap();
+    assert_eq!(count(&again, "NodeMaven-GB-UDP = socks5"), 1);
+    assert_eq!(count(&again, "PROTOCOL,STUN,NodeMaven-GB-UDP"), 1);
+    assert_eq!(again, out);
+}
+
+#[test]
+fn socks5_mode_has_no_udp_sibling_or_stun_rule() {
+    let out = render_full(&params()).unwrap();
+    assert!(!out.contains("NodeMaven-GB-UDP"), "{out}");
+    assert!(!out.contains("PROTOCOL,STUN"), "{out}");
+    assert!(out.contains("NodeMaven-GB = socks5"), "{out}");
+    assert!(out.contains("udp-relay=true"), "{out}");
+}
