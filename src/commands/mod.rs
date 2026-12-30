@@ -150,6 +150,7 @@ fn params_from_state(s: &State) -> ProfileParams {
         nm_proxy_name: s.nodemaven.proxy_name.clone(),
         nm_host: s.nodemaven.host.clone(),
         nm_port: s.nodemaven.port,
+        nm_transport: s.nodemaven.transport,
         nm_username: s.nodemaven.username.clone(),
         nm_password: s.nodemaven.password.clone(),
         nm_country_label: s.nodemaven.location_label.clone(),
@@ -287,6 +288,7 @@ fn verify(
             &nm.host,
             nm.port,
             Duration::from_secs(25),
+            nm.transport,
         );
         if res.ok {
             tcp_exit = res.ip.clone();
@@ -340,13 +342,14 @@ fn verify(
                         "UDP exit {ip} DIFFERS from the TCP exit {t}: the residential UDP peer \
                          is not the TCP peer (sticky substitution or a separate UDP pool)"
                     ));
-                    let geo = nm_check_routed_with_target(
+                    let geo = nm_check_routed_with_target_transport(
                         &s.nodemaven.username,
                         &s.nodemaven.password,
                         &s.nodemaven.host,
                         s.nodemaven.port,
                         Duration::from_secs(25),
                         &format!("https://ipinfo.io/{ip}/json"),
+                        s.nodemaven.transport,
                     );
                     if geo.ok {
                         log::info(format!(
@@ -472,6 +475,47 @@ fn setup(mut a: SetupArgs) -> Result<i32> {
     if let Some(c) = config::load(&dir)? {
         apply_config(&mut a, c);
     }
+    // A full `--proxy host:port:user:pass` is the source of truth: it fills
+    // the host/port/credentials and the targeting template parsed from the
+    // username tokens (slice 57). An explicit --sid still wins over the
+    // pasted sid so the user can pin a session.
+    let parsed = match a.nm.proxy.as_deref() {
+        Some(p) => Some(nodemaven::parse_proxy_string(p)?),
+        None => None,
+    };
+    if let Some(pp) = &parsed {
+        a.nm.nm_host = pp.host.clone();
+        a.nm.nm_port = pp.port;
+        a.nm.nm_user = Some(pp.base.clone());
+        a.nm.nm_pass = Some(pp.password.clone());
+        a.location = Some(pp.location.raw.clone());
+        a.nm.isp = pp.options.isp.clone();
+        a.nm.zip = pp.options.zip.clone();
+        a.nm.filter = pp.options.filter.clone();
+        a.nm.speed_fast = pp.options.speed_fast;
+        a.nm.mobile = pp.options.mobile;
+        a.nm.ipv4_only = pp.options.ipv4_only;
+        a.nm.ttl = pp.options.ttl;
+        a.nm.norotate = pp.options.norotate;
+        a.nm.rotating = pp.options.rotating;
+        if a.nm.sid.is_none() {
+            a.nm.sid = pp.options.sid.clone();
+        }
+        log::info(format!(
+            "  full proxy: {}:{} ({})",
+            pp.host,
+            pp.port,
+            pp.transport.surge_type()
+        ));
+    }
+    let transport = match a.nm.proxy_transport.as_deref() {
+        Some("http") => nodemaven::Transport::Http,
+        Some("socks5") => nodemaven::Transport::Socks5,
+        _ => parsed
+            .as_ref()
+            .map(|p| p.transport)
+            .unwrap_or_else(|| nodemaven::Transport::from_port(a.nm.nm_port)),
+    };
     // Two layers, checked apart. A machine with no DNS used to fail every
     // command with a different-looking error four steps later (field report,
     // 2026-12-24 09:12), so that state is named here and nowhere else.
@@ -538,7 +582,10 @@ fn setup(mut a: SetupArgs) -> Result<i32> {
             }
         }
     };
-    let loc = nodemaven::parse_location(&location)?;
+    let loc = match &parsed {
+        Some(pp) => pp.location.clone(),
+        None => nodemaven::parse_location(&location)?,
+    };
 
     // Credential preflight BEFORE a Mullvad device is registered. A login the
     // gateway answers 0x01 to used to surface only after the profile had been
@@ -548,8 +595,25 @@ fn setup(mut a: SetupArgs) -> Result<i32> {
     if let Some(note) = &login.note {
         log::info(format!("  {note}"));
     }
-    let sid = a.nm.sid.clone().unwrap_or_else(nodemaven::new_sid);
-    let username = nodemaven::build_username(&login.value, &loc, &nm_opts(&a.nm, sid.clone()))?;
+    // With a full --proxy, the parsed template is the session options (rotate
+    // keeps it); otherwise they come from this invocation's flags.
+    let (sid, opts) = match &parsed {
+        Some(pp) => {
+            let mut o = pp.options.clone();
+            let sid =
+                a.nm.sid
+                    .clone()
+                    .or_else(|| o.sid.clone())
+                    .unwrap_or_else(nodemaven::new_sid);
+            o.sid = Some(sid.clone());
+            (sid, o)
+        }
+        None => {
+            let sid = a.nm.sid.clone().unwrap_or_else(nodemaven::new_sid);
+            (sid.clone(), nm_opts(&a.nm, sid))
+        }
+    };
+    let username = nodemaven::build_username(&login.value, &loc, &opts)?;
     log::info(format!("  NodeMaven username: {username}"));
     if !a.nm.no_proxy_check && !a.dry_run {
         log::step("checking NodeMaven credentials (before the device is registered)");
@@ -559,6 +623,7 @@ fn setup(mut a: SetupArgs) -> Result<i32> {
             &a.nm.nm_host,
             a.nm.nm_port,
             Duration::from_secs(25),
+            transport,
         );
         match res.kind {
             nodemaven::CheckKind::Ok => log::ok(format!(
@@ -754,6 +819,8 @@ fn setup(mut a: SetupArgs) -> Result<i32> {
             port: a.nm.nm_port,
             proxy_name,
             host_ips: Vec::new(),
+            options: Some(opts),
+            transport,
         },
         process_rule: a.process_rule.clone(),
         conf_path,
@@ -1524,23 +1591,77 @@ fn next_steps(s: &State) {
 fn rotate(a: RotateArgs) -> Result<i32> {
     let dir = state::expand_tilde(&a.common.state_dir);
     let mut s = state::load(&dir)?;
-    let base =
-        a.nm.nm_user
+    // A full --proxy on rotate replaces the template; otherwise the persisted
+    // template (slice 57) is kept and ONLY the sid swaps — the sticky
+    // norotate/zip/speed targeting the user pasted survives a rotation. Old
+    // state without a template falls back to this invocation's flags.
+    let parsed = match a.nm.proxy.as_deref() {
+        Some(p) => Some(nodemaven::parse_proxy_string(p)?),
+        None => None,
+    };
+    let (base, pwd, loc, transport, template) = match &parsed {
+        Some(pp) => (
+            pp.base.clone(),
+            pp.password.clone(),
+            pp.location.clone(),
+            pp.transport,
+            Some(pp.options.clone()),
+        ),
+        None => (
+            a.nm.nm_user
+                .clone()
+                .unwrap_or_else(|| s.nodemaven.base_user.clone()),
+            a.nm.nm_pass
+                .clone()
+                .unwrap_or_else(|| s.nodemaven.password.clone()),
+            s.nodemaven.location.clone(),
+            s.nodemaven.transport,
+            s.nodemaven.options.clone(),
+        ),
+    };
+    let sid =
+        a.nm.sid
             .clone()
-            .unwrap_or_else(|| s.nodemaven.base_user.clone());
-    let pwd =
-        a.nm.nm_pass
-            .clone()
-            .unwrap_or_else(|| s.nodemaven.password.clone());
-    let sid = a.nm.sid.clone().unwrap_or_else(nodemaven::new_sid);
-    // As Python: targeting flags come from THIS invocation; options not
-    // repeated fall back to defaults, not the previous session's values.
-    let username =
-        nodemaven::build_username(&base, &s.nodemaven.location, &nm_opts(&a.nm, sid.clone()))?;
+            .or_else(|| parsed.as_ref().and_then(|p| p.options.sid.clone()))
+            .unwrap_or_else(nodemaven::new_sid);
+    let opts = match template {
+        Some(t) => {
+            let mut o = t;
+            o.sid = Some(sid.clone());
+            if a.nm.isp.is_some() {
+                o.isp = a.nm.isp.clone();
+            }
+            if a.nm.zip.is_some() {
+                o.zip = a.nm.zip.clone();
+            }
+            if a.nm.ttl.is_some() {
+                o.ttl = a.nm.ttl;
+            }
+            if a.nm.filter != "medium" {
+                o.filter = a.nm.filter.clone();
+            }
+            o.speed_fast |= a.nm.speed_fast;
+            o.mobile |= a.nm.mobile;
+            o.ipv4_only |= a.nm.ipv4_only;
+            o.norotate |= a.nm.norotate;
+            o.rotating |= a.nm.rotating;
+            o
+        }
+        None => nm_opts(&a.nm, sid.clone()),
+    };
+    let username = nodemaven::build_username(&base, &loc, &opts)?;
     s.nodemaven.username = username;
     s.nodemaven.sid = sid.clone();
     s.nodemaven.base_user = base;
     s.nodemaven.password = pwd;
+    s.nodemaven.location = loc.clone();
+    s.nodemaven.location_label = loc.raw.clone();
+    s.nodemaven.options = Some(opts);
+    s.nodemaven.transport = transport;
+    if let Some(pp) = &parsed {
+        s.nodemaven.host = pp.host.clone();
+        s.nodemaven.port = pp.port;
+    }
     log::info(format!("new session {sid}"));
     log::info(format!("username: {}", s.nodemaven.username));
     commit_conf_then_state(&dir, &s)?;
@@ -1555,6 +1676,7 @@ fn rotate(a: RotateArgs) -> Result<i32> {
             &nm.host,
             nm.port,
             Duration::from_secs(25),
+            nm.transport,
         );
         if res.ok {
             log::ok(format!(
@@ -2152,19 +2274,22 @@ fn nm_check_routed(
     host: &str,
     port: u16,
     timeout: Duration,
+    transport: nodemaven::Transport,
 ) -> nodemaven::CheckResult {
-    nm_check_routed_with_target(
+    nm_check_routed_with_target_transport(
         username,
         password,
         host,
         port,
         timeout,
         "https://ipinfo.io/json",
+        transport,
     )
 }
 
 /// Same against an arbitrary URL (the integration tests point this at a fake
 /// SOCKS5 server behind a fake Surge CONNECT listener, plain-HTTP target).
+/// SOCKS5 transport; [`nm_check_routed_with_target_transport`] for HTTP.
 pub fn nm_check_routed_with_target(
     username: &str,
     password: &str,
@@ -2172,6 +2297,29 @@ pub fn nm_check_routed_with_target(
     port: u16,
     timeout: Duration,
     url: &str,
+) -> nodemaven::CheckResult {
+    nm_check_routed_with_target_transport(
+        username,
+        password,
+        host,
+        port,
+        timeout,
+        url,
+        nodemaven::Transport::Socks5,
+    )
+}
+
+/// Transport-aware routed check. The CONNECT forwarder is a transparent TCP
+/// tunnel, so the local probe speaks whichever proxy protocol the gate port
+/// speaks (socks5h or http) through it — Surge sends the bytes out via Mullvad.
+pub fn nm_check_routed_with_target_transport(
+    username: &str,
+    password: &str,
+    host: &str,
+    port: u16,
+    timeout: Duration,
+    url: &str,
+    transport: nodemaven::Transport,
 ) -> nodemaven::CheckResult {
     let listener = surge_listener();
     let had_listener = listener.is_some();
@@ -2181,13 +2329,14 @@ pub fn nm_check_routed_with_target(
                 log::info(format!(
                     "  route: NodeMaven through Surge ({upstream}) → Mullvad"
                 ));
-                let res = nodemaven::check_with_target(
+                let res = nodemaven::check_with_target_transport(
                     username,
                     password,
                     "127.0.0.1",
                     fwd.port(),
                     timeout,
                     url,
+                    transport,
                 );
                 match res.kind {
                     nodemaven::CheckKind::Ok | nodemaven::CheckKind::Auth => return res,
@@ -2208,7 +2357,7 @@ pub fn nm_check_routed_with_target(
     } else {
         "  route: direct to NodeMaven (bootstrap path — no usable Surge listener)"
     });
-    nodemaven::check_with_target(username, password, host, port, timeout, url)
+    nodemaven::check_with_target_transport(username, password, host, port, timeout, url, transport)
 }
 
 /// Slice 51: the UDP-relay probe never dials the gateway directly while the
@@ -2440,6 +2589,7 @@ fn config_init(dir: &std::path::Path, a: ConfigInitArgs) -> Result<i32> {
         crate::NODEMAVEN_HOST,
         crate::NODEMAVEN_SOCKS_PORT,
         Duration::from_secs(25),
+        nodemaven::Transport::Socks5,
     );
     match res.kind {
         nodemaven::CheckKind::Ok => {

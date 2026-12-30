@@ -77,6 +77,17 @@ pub struct NmArgs {
     pub nm_host: String,
     #[arg(long, default_value_t = crate::NODEMAVEN_SOCKS_PORT)]
     pub nm_port: u16,
+    /// Full proxy `host:port:user:pass` (e.g.
+    /// gate.nodemaven.com:8080:USER-country-gb-zip-DH4-sid-…-norotate-true:PASS).
+    /// Overrides --nm-host/--nm-port/--nm-user/--nm-pass and the targeting
+    /// flags; the username tokens become the sticky template `rotate` keeps
+    /// (new sid each rotate). Port 8080 = HTTP (Multilogin), 1080 = SOCKS5.
+    #[arg(long)]
+    pub proxy: Option<String>,
+    /// Force the proxy protocol when --proxy's port is ambiguous
+    /// (socks5 | http). Default: inferred from the port.
+    #[arg(long, value_parser = ["socks5", "http"])]
+    pub proxy_transport: Option<String>,
     /// Session id (13 chars); default: random
     #[arg(long)]
     pub sid: Option<String>,

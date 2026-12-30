@@ -250,7 +250,7 @@ pub fn validate_login(login: &str) -> Result<()> {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UsernameOptions {
     pub sid: Option<String>,
     pub isp: Option<String>,
@@ -349,6 +349,215 @@ pub fn build_username(base: &str, loc: &Location, opts: &UsernameOptions) -> Res
     Ok(parts.join("-"))
 }
 
+/// Which proxy protocol the gateway port speaks. NodeMaven's gate serves
+/// SOCKS5 on 1080 and HTTP CONNECT on 8080 with the SAME username/password
+/// and the SAME sticky exit (user-confirmed 2026-12-30). Multilogin needs
+/// the HTTP method; Surge's `http`/`https` proxy types carry no UDP, so
+/// HTTP mode keeps a SOCKS5 sibling for WebRTC (slice 58).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Transport {
+    #[default]
+    Socks5,
+    Http,
+}
+
+impl Transport {
+    /// NodeMaven's well-known ports: 8080 = HTTP, anything else = SOCKS5
+    /// (1080 is the SOCKS5 default). An explicit override wins at the CLI.
+    pub fn from_port(port: u16) -> Self {
+        if port == 8080 {
+            Transport::Http
+        } else {
+            Transport::Socks5
+        }
+    }
+
+    /// reqwest proxy scheme for the credential check. socks5h resolves the
+    /// target hostname BY the proxy (DNS off the local resolver); http uses
+    /// HTTP CONNECT, which also resolves remotely.
+    pub fn scheme(self) -> &'static str {
+        match self {
+            Transport::Socks5 => "socks5h",
+            Transport::Http => "http",
+        }
+    }
+
+    /// Surge [Proxy] policy type.
+    pub fn surge_type(self) -> &'static str {
+        match self {
+            Transport::Socks5 => "socks5",
+            Transport::Http => "http",
+        }
+    }
+}
+
+/// A full proxy string `host:port:user:pass` taken apart (user demand
+/// 2026-12-30: paste the whole proxy, the tool uses it). The username's
+/// NodeMaven tokens are parsed back into a location + options so `rotate`
+/// can keep the template and only swap the sid.
+#[derive(Debug, Clone)]
+pub struct ParsedProxy {
+    pub host: String,
+    pub port: u16,
+    pub password: String,
+    pub base: String,
+    pub location: Location,
+    pub options: UsernameOptions,
+    pub transport: Transport,
+}
+
+/// Parse `host:port:user:pass`. The password may itself contain ':' (only
+/// the first three separators are structural). The username must carry a
+/// `-country-` token; its other tokens rebuild the sticky-session template.
+pub fn parse_proxy_string(input: &str) -> Result<ParsedProxy> {
+    let s = input.trim().trim_matches(|c| c == '[' || c == ']');
+    let mut parts = s.splitn(4, ':');
+    let host = parts.next().unwrap_or("").trim().to_string();
+    let port_s = parts.next().unwrap_or("").trim();
+    let user = parts.next().unwrap_or("").trim();
+    let password = parts.next().unwrap_or("").to_string();
+    if host.is_empty() || port_s.is_empty() || user.is_empty() || password.is_empty() {
+        return Err(Error::user(
+            "a full proxy needs four parts: host:port:user:pass \
+             (e.g. gate.nodemaven.com:8080:USER-country-gb-sid-…:PASS)",
+        ));
+    }
+    let port: u16 = port_s
+        .parse()
+        .map_err(|_| Error::user(format!("proxy port '{port_s}' is not a number 1-65535")))?;
+    if port == 0 {
+        return Err(Error::user("proxy port must be non-zero"));
+    }
+    let base = strip_base(user).to_string();
+    let login = normalize_login(&base);
+    validate_login(&login.value)?;
+    let (location, options) = parse_username_tokens(user)?;
+    Ok(ParsedProxy {
+        host,
+        port,
+        password,
+        base: login.value,
+        location,
+        options,
+        transport: Transport::from_port(port),
+    })
+}
+
+/// Parse the `-key-value` tokens of a NodeMaven username into a location and
+/// the session options. The base (before the first marker) is ignored here.
+/// Unknown tokens are refused so a typo surfaces instead of silently
+/// dropping targeting. Values are single dash-free segments (the gateway's
+/// grammar); multi-word values use '_' (slug).
+pub fn parse_username_tokens(user: &str) -> Result<(Location, UsernameOptions)> {
+    let tail = &user[strip_base(user).len()..];
+    let toks: Vec<&str> = tail.split('-').filter(|t| !t.is_empty()).collect();
+    let mut loc = Location {
+        country: String::new(),
+        region: None,
+        city: None,
+        raw: String::new(),
+    };
+    let mut opts = UsernameOptions::default();
+    let mut i = 0;
+    while i < toks.len() {
+        let key = toks[i];
+        let val = toks.get(i + 1).copied().unwrap_or("");
+        match key {
+            "country" => {
+                loc.country = val.to_ascii_lowercase();
+                i += 2;
+            }
+            "region" => {
+                loc.region = Some(val.to_string());
+                i += 2;
+            }
+            "city" => {
+                loc.city = Some(val.to_string());
+                i += 2;
+            }
+            "zip" => {
+                opts.zip = Some(val.to_string());
+                i += 2;
+            }
+            "isp" => {
+                opts.isp = Some(val.to_string());
+                i += 2;
+            }
+            "sid" => {
+                opts.sid = Some(val.to_string());
+                i += 2;
+            }
+            "ttl" => {
+                opts.ttl = Some(parse_ttl(val)?);
+                i += 2;
+            }
+            "filter" => {
+                opts.filter = val.to_string();
+                i += 2;
+            }
+            "type" if val == "mobile" => {
+                opts.mobile = true;
+                i += 2;
+            }
+            "ipv4" if val == "true" => {
+                opts.ipv4_only = true;
+                i += 2;
+            }
+            "speed" if val == "fast" => {
+                opts.speed_fast = true;
+                i += 2;
+            }
+            "norotate" if val == "true" => {
+                opts.norotate = true;
+                i += 2;
+            }
+            other => {
+                return Err(Error::user(format!(
+                    "unknown NodeMaven username token '{other}' (value '{val}'); \
+                     expected country/region/city/zip/isp/sid/ttl/filter/type/ipv4/speed/norotate"
+                )));
+            }
+        }
+    }
+    if loc.country.len() != 2 || !loc.country.chars().all(|c| c.is_ascii_lowercase()) {
+        return Err(Error::user(
+            "the proxy username needs a two-letter -country- code (e.g. -country-gb)",
+        ));
+    }
+    loc.raw = loc.country.to_ascii_uppercase();
+    // A username with no sid is a rotating session (new IP every request).
+    opts.rotating = opts.sid.is_none();
+    Ok((loc, opts))
+}
+
+/// Reverse of [`fmt_ttl`]: `1h2m3s` / `8m20s` / `600s` → seconds.
+fn parse_ttl(s: &str) -> Result<i64> {
+    let mut total: i64 = 0;
+    let mut num = String::new();
+    for c in s.chars() {
+        match c {
+            '0'..='9' => num.push(c),
+            'h' | 'm' | 's' => {
+                let n: i64 = num
+                    .parse()
+                    .map_err(|_| Error::user(format!("invalid ttl '{s}'")))?;
+                total += n * match c {
+                    'h' => 3600,
+                    'm' => 60,
+                    _ => 1,
+                };
+                num.clear();
+            }
+            _ => return Err(Error::user(format!("invalid ttl '{s}'"))),
+        }
+    }
+    if !num.is_empty() || total == 0 {
+        return Err(Error::user(format!("invalid ttl '{s}'")));
+    }
+    Ok(total)
+}
+
 /// What a SOCKS5 check actually proved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckKind {
@@ -415,7 +624,7 @@ pub fn check(
 }
 
 /// Same check against an arbitrary URL (the integration tests point this at a
-/// fake SOCKS5 server with a plain-HTTP target).
+/// fake SOCKS5 server with a plain-HTTP target). SOCKS5 transport.
 pub fn check_with_target(
     username: &str,
     password: &str,
@@ -424,17 +633,37 @@ pub fn check_with_target(
     timeout: Duration,
     url: &str,
 ) -> CheckResult {
+    check_with_target_transport(
+        username,
+        password,
+        host,
+        port,
+        timeout,
+        url,
+        Transport::Socks5,
+    )
+}
+
+/// Transport-aware check: SOCKS5 (socks5h) or HTTP CONNECT (http). Both
+/// resolve the target hostname BY the proxy, keeping DNS off the local
+/// resolver; credentials go through basic_auth, never into the URL.
+pub fn check_with_target_transport(
+    username: &str,
+    password: &str,
+    host: &str,
+    port: u16,
+    timeout: Duration,
+    url: &str,
+    transport: Transport,
+) -> CheckResult {
     let mut out = CheckResult {
         ok: false,
         kind: CheckKind::Other,
         ip: None,
         detail: None,
     };
-    // socks5h via the shared factory: the hostname is resolved BY the proxy,
-    // matching the Python client (ATYP=domain) and keeping DNS off the local
-    // resolver. Credentials go through basic_auth, never into the URL.
     let client = match crate::net::client_with_auth(
-        &format!("socks5h://{host}:{port}"),
+        &format!("{}://{host}:{port}", transport.scheme()),
         username,
         password,
         timeout,
@@ -830,5 +1059,94 @@ mod tests {
     fn passwords_are_scrubbed_from_error_text() {
         assert_eq!(scrub("bad secret123 here", "secret123"), "bad *** here");
         assert_eq!(scrub("nothing", ""), "nothing");
+    }
+
+    #[test]
+    fn parses_the_users_full_http_proxy_pattern() {
+        // The exact shape from LAST_RUN 2026-12-30 (HTTP 8080, zip, sticky
+        // norotate session). Password may contain ':' — only 3 splits.
+        let p = parse_proxy_string(
+            "gate.nodemaven.com:8080:ZuanZuan_gmail_com-country-gb-zip-DH4-\
+             sid-07bb3137f91a4-speed-fast-norotate-true:pass:word",
+        )
+        .unwrap();
+        assert_eq!(p.host, "gate.nodemaven.com");
+        assert_eq!(p.port, 8080);
+        assert_eq!(p.password, "pass:word");
+        assert_eq!(p.base, "ZuanZuan_gmail_com");
+        assert_eq!(p.transport, Transport::Http);
+        assert_eq!(p.location.country, "gb");
+        assert_eq!(p.options.zip.as_deref(), Some("DH4"));
+        assert_eq!(p.options.sid.as_deref(), Some("07bb3137f91a4"));
+        assert!(p.options.speed_fast);
+        assert!(p.options.norotate);
+        assert!(!p.options.rotating);
+        // Rebuilding from the parsed template reproduces a canonical username
+        // with the same sid (rotate swaps only the sid).
+        let rebuilt = build_username(&p.base, &p.location, &p.options).unwrap();
+        assert!(rebuilt.contains("-country-gb-"));
+        assert!(rebuilt.contains("-zip-DH4-"));
+        assert!(rebuilt.contains("-sid-07bb3137f91a4-"));
+        assert!(rebuilt.contains("-speed-fast-"));
+        assert!(rebuilt.ends_with("-norotate-true"));
+    }
+
+    #[test]
+    fn parses_socks5_port_and_region_city() {
+        let p = parse_proxy_string(
+            "gate.nodemaven.com:1080:user-country-us-region-california-city-los_angeles-\
+             isp-bt-filter-high-ttl-1h2m3s-sid-abcdefghijklm:pw",
+        )
+        .unwrap();
+        assert_eq!(p.transport, Transport::Socks5);
+        assert_eq!(p.location.country, "us");
+        assert_eq!(p.location.region.as_deref(), Some("california"));
+        assert_eq!(p.location.city.as_deref(), Some("los_angeles"));
+        assert_eq!(p.options.isp.as_deref(), Some("bt"));
+        assert_eq!(p.options.filter, "high");
+        assert_eq!(p.options.ttl, Some(3723));
+    }
+
+    #[test]
+    fn a_username_without_sid_is_rotating() {
+        let (loc, opts) = parse_username_tokens("user-country-gb-filter-medium").unwrap();
+        assert_eq!(loc.country, "gb");
+        assert!(opts.rotating);
+        assert!(opts.sid.is_none());
+    }
+
+    #[test]
+    fn bracketed_input_and_bad_parts_are_handled() {
+        let p = parse_proxy_string("[gate.nodemaven.com:1080:user-country-gb:pw]").unwrap();
+        assert_eq!(p.host, "gate.nodemaven.com");
+        assert!(parse_proxy_string("gate.nodemaven.com:1080:user-country-gb").is_err());
+        assert!(parse_proxy_string("gate:0:user-country-gb:pw").is_err());
+        assert!(parse_proxy_string("gate:notaport:user-country-gb:pw").is_err());
+        // missing country
+        assert!(parse_proxy_string("gate:1080:user-zip-DH4:pw").is_err());
+        // unknown token
+        assert!(parse_proxy_string("gate:1080:user-country-gb-bogus-x:pw").is_err());
+    }
+
+    #[test]
+    fn ttl_round_trips() {
+        assert_eq!(parse_ttl("1h2m3s").unwrap(), 3723);
+        assert_eq!(parse_ttl("8m20s").unwrap(), 500);
+        assert_eq!(parse_ttl("600s").unwrap(), 600);
+        assert_eq!(fmt_ttl(parse_ttl("1h2m3s").unwrap()), "1h2m3s");
+        assert!(parse_ttl("0s").is_err());
+        assert!(parse_ttl("abc").is_err());
+        assert!(parse_ttl("12").is_err());
+    }
+
+    #[test]
+    fn transport_from_port_and_schemes() {
+        assert_eq!(Transport::from_port(8080), Transport::Http);
+        assert_eq!(Transport::from_port(1080), Transport::Socks5);
+        assert_eq!(Transport::from_port(9999), Transport::Socks5);
+        assert_eq!(Transport::Http.scheme(), "http");
+        assert_eq!(Transport::Socks5.scheme(), "socks5h");
+        assert_eq!(Transport::Http.surge_type(), "http");
+        assert_eq!(Transport::default(), Transport::Socks5);
     }
 }

@@ -694,17 +694,25 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     replaces the default entirely. Files: src/surge/mod.rs (+default test,
     ownership assertion), tests/surge.rs (render + idempotency assertions).
     Live macOS proof → TEST_PLAN (slice 61).
-57. IN PROGRESS — full-proxy input `--proxy host:port:user:pass`: parse the
-    NodeMaven username tokens back into Location + UsernameOptions
-    (country/region/city/zip/isp/sid/ttl/filter/speed/norotate/type/ipv4);
-    persist the options + transport in state so `rotate` keeps the template
-    and only swaps sid (sticky norotate login). Transport detected from the
-    port (8080=http for Multilogin, 1080=socks5) or explicit; [3/4] credential
-    check + Surge [Proxy] line become transport-aware (http vs socks5) so TCP
-    HTTP mode is fully usable end-to-end. UDP routing is slice 58. Files:
-    src/nodemaven/mod.rs (parser + http check), src/cli.rs (--proxy),
-    src/state.rs (options+transport), src/surge/mod.rs (proxy line),
-    src/commands/mod.rs (setup/rotate), src/config.rs + tests.
+57. DONE (run 38; checks green: build OK, 391/0 (+11), clippy -D warnings
+    exit 0, fmt exit 0) — full-proxy input `--proxy host:port:user:pass`:
+    parse_proxy_string + parse_username_tokens rebuild Location +
+    UsernameOptions from the username tokens (country/region/city/zip/isp/
+    sid/ttl/filter/speed/norotate/type/ipv4; unknown token refused; no sid =
+    rotating); Transport enum (socks5/http, from_port 8080=http, explicit
+    --proxy-transport override) persisted in state with the options template
+    (serde defaults keep old files loading: options None, transport socks5).
+    setup uses the pasted host/port/creds/template (explicit --sid wins);
+    rotate keeps the template and swaps ONLY the sid (sticky norotate/zip/
+    speed survive; flags override; old state falls back to flags). [3/4]
+    credential check + Surge [Proxy] line are transport-aware (http carries
+    no udp-relay; the CONNECT forwarder is a transparent tunnel so the local
+    probe speaks http or socks5h through it). +6 parser unit tests, +4
+    integration (rotate template swap, explicit-sid pin, dry-run http
+    rendering, HTTP-proxy Proxy-Authorization check), +1 state round-trip.
+    Files: src/nodemaven/mod.rs, src/state.rs, src/cli.rs, src/surge/mod.rs,
+    src/commands/mod.rs, tests/proxy.rs (new), tests/state.rs. UDP/WebRTC
+    routing in HTTP mode is slice 58. Live macOS proof → TEST_PLAN (61).
 58. TODO — HTTP-mode UDP/WebRTC routing (slice 57 makes TCP HTTP mode
     usable; http/https proxies carry no UDP — Surge manual): add a SOCKS5
     UDP sibling `NodeMaven-GB-UDP = socks5,…,1080,…,udp-relay=true,
@@ -729,11 +737,10 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 57 (--proxy host:port:user:pass parse + username-token parser +
-persisted options + rotate template preservation + transport-aware TCP
-check/render). Then 58 HTTP-mode UDP routing (SOCKS5 sibling +
-PROTOCOL,STUN + [4/4] via sibling), 59 research, 60 diagnosis, 61 write-up.
-Slices 55 (379/0) and 56 (380/0) DONE.
+Slice 58 (HTTP-mode UDP/WebRTC routing: SOCKS5 sibling policy +
+PROTOCOL,STUN rule + [4/4] via the sibling). Then 59 research write-up,
+60 diagnosis, 61 final write-up. Slices 55 (379/0), 56 (380/0), 57 (391/0)
+DONE.
 Outstanding USER actions (unchanged): macOS build + TEST_PLAN A–M,
 NodeMaven dashboard "Enable UDP support" toggle, credential rotation +
 history purge (35ca652 — the run-38 "scrub" commit was empty; the
@@ -752,7 +759,8 @@ Run 38: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
 "scrub" commit); code identical to run 37. Baseline re-run green BEFORE
 any change (build OK, 377/0, clippy/fmt exit 0). macOS-only field bugs
 verified by code read; their live proof is in TEST_PLAN. Slice 55 landed:
-379/0 (+2 UDP tests); slice 56 landed: 380/0 (+1), clippy/fmt clean.
+379/0 (+2 UDP tests); slice 56: 380/0 (+1); slice 57: 391/0 (+11),
+clippy/fmt clean.
 Run 37: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
 4 cores. No unchecked work (HEAD = the slice-53 done commit); all checks
 re-run green on the final tree (build OK, 377/0, clippy/fmt exit 0).

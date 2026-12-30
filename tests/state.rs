@@ -168,6 +168,38 @@ fn host_ips_default_empty_and_round_trip() {
 }
 
 #[test]
+fn options_and_transport_default_for_old_files_and_round_trip() {
+    let mut s = load_fixture();
+    // The fixture predates slice 57: no template, SOCKS5 by default.
+    assert!(
+        s.nodemaven.options.is_none(),
+        "fixture predates the template"
+    );
+    assert_eq!(
+        s.nodemaven.transport,
+        surgechain::nodemaven::Transport::Socks5
+    );
+    s.nodemaven.transport = surgechain::nodemaven::Transport::Http;
+    s.nodemaven.options = Some(surgechain::nodemaven::UsernameOptions {
+        zip: Some("DH4".into()),
+        norotate: true,
+        ..Default::default()
+    });
+    let out = TempDir::new().unwrap();
+    state::save(out.path(), &s).unwrap();
+    let back = state::load(out.path()).unwrap();
+    assert_eq!(
+        back.nodemaven.transport,
+        surgechain::nodemaven::Transport::Http
+    );
+    assert_eq!(
+        back.nodemaven.options.as_ref().unwrap().zip.as_deref(),
+        Some("DH4")
+    );
+    assert!(back.nodemaven.options.as_ref().unwrap().norotate);
+}
+
+#[test]
 fn missing_state_points_at_setup() {
     let d = TempDir::new().unwrap();
     let e = state::load(d.path()).unwrap_err();

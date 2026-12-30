@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::nodemaven::Location;
+use crate::nodemaven::{Location, Transport, UsernameOptions};
 use crate::util::fs::{ensure_private_dir, read_text, write_atomic, MODE_SECRET};
 use crate::{Error, Result};
 
@@ -84,6 +84,15 @@ pub struct NodeMavenState {
     /// Absent in older files -> empty (no pin; a new setup re-resolves).
     #[serde(default)]
     pub host_ips: Vec<String>,
+    /// Sticky-session template parsed from a full `--proxy` string (slice
+    /// 57). `rotate` keeps these and only swaps the sid. None in older files
+    /// -> rotate falls back to the invocation's flags (pre-57 behavior).
+    #[serde(default)]
+    pub options: Option<UsernameOptions>,
+    /// Proxy protocol the gate port speaks (slice 57): socks5 (1080) or http
+    /// (8080, Multilogin). Absent in older files -> socks5.
+    #[serde(default)]
+    pub transport: Transport,
 }
 
 impl std::fmt::Debug for NodeMavenState {
@@ -99,6 +108,8 @@ impl std::fmt::Debug for NodeMavenState {
             .field("port", &self.port)
             .field("proxy_name", &self.proxy_name)
             .field("host_ips", &self.host_ips)
+            .field("transport", &self.transport)
+            .field("options", &self.options)
             .finish()
     }
 }

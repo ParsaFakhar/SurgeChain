@@ -68,6 +68,9 @@ pub struct ProfileParams {
     pub nm_proxy_name: String,
     pub nm_host: String,
     pub nm_port: u16,
+    /// Proxy protocol for the NodeMaven policy (slice 57): socks5 (UDP via
+    /// udp-relay) or http (TCP only; UDP sibling is slice 58).
+    pub nm_transport: crate::nodemaven::Transport,
     pub nm_username: String,
     pub nm_password: String,
     pub nm_country_label: String,
@@ -97,6 +100,7 @@ impl Default for ProfileParams {
             nm_proxy_name: String::new(),
             nm_host: NODEMAVEN_HOST.to_string(),
             nm_port: NODEMAVEN_SOCKS_PORT,
+            nm_transport: crate::nodemaven::Transport::Socks5,
             nm_username: String::new(),
             nm_password: String::new(),
             nm_country_label: String::new(),
@@ -248,11 +252,26 @@ fn general_block(p: &ProfileParams, include_routes: bool) -> Vec<String> {
 }
 
 fn proxy_block(p: &ProfileParams) -> Vec<String> {
+    // SOCKS5 carries UDP (udp-relay=true, the WebRTC path). HTTP CONNECT does
+    // not (Surge manual): the http policy is TCP-only; slice 58 adds a SOCKS5
+    // sibling + PROTOCOL,STUN rule so WebRTC still rides the residential exit.
+    let udp = if p.nm_transport == crate::nodemaven::Transport::Socks5 {
+        ", udp-relay=true"
+    } else {
+        ""
+    };
     vec![
         format!("{WG_POLICY_NAME} = wireguard, section-name=mullvad\n"),
         format!(
-            "{} = socks5, {}, {}, {}, {}, udp-relay=true, underlying-proxy={}, block-quic=adaptive\n",
-            p.nm_proxy_name, p.nm_host, p.nm_port, p.nm_username, p.nm_password, WG_POLICY_NAME
+            "{} = {}, {}, {}, {}, {}{}, underlying-proxy={}, block-quic=adaptive\n",
+            p.nm_proxy_name,
+            p.nm_transport.surge_type(),
+            p.nm_host,
+            p.nm_port,
+            p.nm_username,
+            p.nm_password,
+            udp,
+            WG_POLICY_NAME
         ),
     ]
 }
