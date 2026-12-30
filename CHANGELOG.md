@@ -5,6 +5,78 @@ refer to `HANDOFF/AUDIT.md`.︌︌ Items are labelled **bugfix** (demonstrable d
 in the Python code),︌︌ **improvement** (no demonstrable bug),‬‬ or **semantic
 change** (behaviour deliberately different,︋︋ per the task's requirements).‬‬
 
+## Run 38 — macOS field fixes, Thunderbird, full `--proxy` input + HTTP mode (Multilogin), sticky rotate, fingerprint-library verdict (`2.3.0`)
+
+Run 36/37 closed with PROJECT COMPLETE. The user's 2026-12-30 LAST_RUN
+field transcripts reopened it with three demands (Thunderbird on the same
+residential IP; a library to make the TCP handshake "perfect macOS"; accept
+a full `host:port:user:pass` proxy with HTTP 8080 for Multilogin and a
+sticky `rotate`) plus two macOS field bugs. → slices 54–61. Crate version
+unchanged (`2.3.0`). Tests 377 → 393.
+
+- **bugfix (slice 55a):** the macOS-only unit-test failure
+  `install::tests::first_on_path_picks_the_earliest_executable_copy` —
+  `first_on_path_in` canonicalizes its result (`/var/folders` →
+  `/private/var/folders` on macOS) but the test compared the raw tempdir
+  path. The test now compares canonical paths. Test-only; the production
+  canonicalization is correct.
+- **bugfix (slice 55b):** `verify` **[4/4]** failed on macOS with
+  "Resource temporarily unavailable (os error 35)" (EAGAIN). `udp::check`
+  dialed only the FIRST TCP-connectable candidate; a stale [Host] pin that
+  completes the TCP handshake (kernel backlog/LB) but never answers the
+  SOCKS5 greeting blackholed the probe (run 1 had one stale pin; run 2 had
+  five and worked). Now EVERY pinned/resolved candidate is tried through the
+  whole SOCKS5 exchange; a transport/timeout failure falls through to the
+  next pin, definitive answers (Refused/Auth/Other) stop at once.
+  WouldBlock/TimedOut map to an honest "the gateway accepted TCP but did not
+  answer the SOCKS5 exchange in time (timeout)" detail; the socket is reset
+  to blocking after `connect_timeout`; the Network hint names the stale pin.
+  +2 tests (silent-TCP honest timeout; stale-first-pin fall-through).
+- **bugfix (slice 55c):** the API/check fallback label said "bootstrap path:
+  no usable Surge listener" even when Surge's listener ANSWERED but its
+  tunnel route failed (the `devices` transcript printed both contradictory
+  lines). `api_client`/`api_relays`/`nm_check_routed`/`udp_check_routed` now
+  distinguish "Surge's listener answered but its tunnel route failed" from
+  "no usable Surge listener".
+- **improvement (slice 56):** Thunderbird rides the residential exit — the
+  default PROCESS-NAME rules are now Chrome + Thunderbird
+  (`/Applications/Thunderbird.app/`, `include-children`), both owned and
+  re-rendered idempotently; `--process-rule` still replaces the default.
+- **improvement (slice 57):** full `--proxy host:port:user:pass` input.
+  `parse_proxy_string` + `parse_username_tokens` rebuild the Location +
+  UsernameOptions from the username tokens (unknown token refused; no sid =
+  rotating). A `Transport` enum (socks5/http, port 8080 = http, explicit
+  `--proxy-transport` override) and the options template persist in state
+  (serde defaults keep old files loading). `setup` uses the pasted proxy
+  (explicit `--sid` wins); `rotate` keeps the template and swaps ONLY the sid
+  (sticky norotate/zip/speed survive). The [3/4] credential check and the
+  Surge [Proxy] line are transport-aware (http carries no udp-relay; the
+  CONNECT forwarder is a transparent tunnel so the local probe speaks http
+  or socks5h through it). +6 parser unit, +4 integration, +1 state test.
+- **improvement (slice 58):** HTTP-mode UDP/WebRTC routing — a SOCKS5 UDP
+  sibling `<policy>-UDP` on the gate's 1080 (same creds = same exit) plus
+  `PROTOCOL,STUN,<policy>-UDP` BEFORE the process rules so WebRTC STUN rides
+  the residential exit instead of the UDP-less http policy; [4/4] dials the
+  SOCKS5 sibling port in HTTP mode (UDP ASSOCIATE is SOCKS5-only). SOCKS5
+  mode unchanged. +2 surge tests.
+- **research (slice 59):** demand-2 verdict — NO client-side library makes
+  the TCP/JA4T handshake "perfect macOS" through a residential exit.
+  uTLS/curl-impersonate/curl_cffi/tls-impersonate-proxy shape TLS (JA3/JA4)
+  + HTTP/2, not the kernel SYN; the proxy terminates TCP so the site sees
+  the exit peer's stack (FoxIO primary + scrapfly guide). Real levers are
+  exit-side only (provider OS spoofing — NodeMaven has none; self-hosted
+  macOS UK exit; a userspace TCP stack on the exit host). RUNBOOK §13e +
+  7 SOURCES rows.
+- **docs (slice 60):** "Mullvad didn't connect in Surge at all" diagnosis
+  (tool side healthy; PROBABLE profile not reloaded/activated or an old
+  device key; congested Oslo relay secondary). RUNBOOK §9 +2 rows +
+  paragraph; TEST_PLAN header 393 + step N + run-38 unverified items.
+- **docs (slice 61):** RUNBOOK §14 (full --proxy / HTTP mode / Thunderbird /
+  sticky rotate), this CHANGELOG, FINAL.md rewrite, SOURCES audit row.
+- Security note unchanged: the NodeMaven password is still in LAST_RUN and
+  git history; rotation + history purge remain USER actions (the run-38
+  "scrub" commit 04b94e1 was empty).
+
 ## Run 33–36 — leak guard (DNS + WebRTC through the UK exit), UDP-relay verify [4/4], TLS/TCP fingerprint research (`2.3.0`)
 
 Run 32 closed with PROJECT COMPLETE (slice 47). The user's 2026-12-29

@@ -748,15 +748,28 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     (macOS test fix, stale-pin fall-through, Thunderbird, full --proxy /
     HTTP mode, sticky rotate, Multilogin, HTTP-mode WebRTC) + run-38
     unverified items.
-61. IN PROGRESS — final write-up: RUNBOOK (§12/§13 + Thunderbird/HTTP/proxy-format),
-    TEST_PLAN (macOS fixes + new features), CHANGELOG run 38, FINAL.md,
-    SOURCES audit row, STATE done. Last slice.
+61. DONE (run 38; final write-up, last slice) — RUNBOOK §9 diagnosis rows +
+    §13e library verdict + §14 (full --proxy / HTTP mode / Thunderbird /
+    sticky rotate); TEST_PLAN header 393 + step N + run-38 unverified items;
+    CHANGELOG "Run 38"; FINAL.md rewritten for run 38; SOURCES run-38 rows +
+    final audit row; STATE (this commit). Checks green on the final tree:
+    build OK, 393/0, clippy -D warnings exit 0, fmt exit 0 (stable 1.101.0);
+    no code changed since slice 58. NO binary deliverable (user builds on
+    macOS); exact commands in FINAL.md + the chat reply. PROJECT COMPLETE.
 
 ## NEXT ACTION
 
-Slice 61 (final write-up: RUNBOOK §12/§13 + Thunderbird/HTTP/--proxy docs,
-CHANGELOG run 38, FINAL.md rewrite, SOURCES audit row, STATE done; re-run
-full checks on the final tree). Last slice. Slices 55–60 DONE (393/0).
+PROJECT COMPLETE (run 38, slice 61). All slices 1–61 DONE; checks green on
+the final tree (build OK, 393/0, clippy -D warnings clean, fmt clean, stable
+1.101.0). Nothing left for the agent unless the user reopens with new field
+results.
+Outstanding USER actions: macOS build + TEST_PLAN A–N (expect 393 on macOS
+too — the field's failing install test is fixed), RUNBOOK §12b checklist,
+NodeMaven dashboard "Enable UDP support" toggle, credential rotation +
+history purge (the run-38 "scrub" commit 04b94e1 was EMPTY; the NodeMaven
+password is still in LAST_RUN + history). Exact pull/build/install/run
+commands (incl. the full --proxy HTTP form) are in FINAL.md + the run-38
+chat reply.
 Outstanding USER actions (unchanged): macOS build + TEST_PLAN A–M,
 NodeMaven dashboard "Enable UDP support" toggle, credential rotation +
 history purge (35ca652 — the run-38 "scrub" commit was empty; the

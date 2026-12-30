@@ -1041,3 +1041,67 @@ SOCKS5/HTTP exit**, and nothing in surgechain can render it. This re-confirms
   country (the leak guard + [4/4] handle those — §12d). The RTT-gap and
   MTU/MSS checks flag the multi-hop chain regardless of OS; that too is
   inherent to proxying, not a bug.
+
+## 14. Full proxy input, HTTP mode (Multilogin), and Thunderbird (run 38)
+
+### 14a. Paste the whole proxy: `--proxy host:port:user:pass`
+
+Instead of the six separate flags, give the full proxy string the dashboard
+shows (brackets optional):
+
+```bash
+surgechain setup \
+  --proxy 'gate.nodemaven.com:8080:USER-country-gb-zip-DH4-sid-07bb3137f91a4-speed-fast-norotate-true:PASS' \
+  --mullvad-account '<16 digits>' \
+  --mullvad-location 'Norway/Oslo' \
+  --conf ~/Library/Application\ Support/Surge/Profiles/Test.conf \
+  --install-service
+```
+
+The tool parses the username's NodeMaven tokens (`country/region/city/zip/
+isp/sid/ttl/filter/type/ipv4/speed/norotate`) back into the targeting
+template and persists it. An unknown token is refused (a typo surfaces
+instead of silently dropping targeting). `--sid` still overrides the pasted
+sid; `--proxy-transport socks5|http` overrides the port-based guess.
+
+### 14b. Sticky rotate: `surgechain rotate` keeps the template, swaps the sid
+
+`rotate` mints a NEW sid and rebuilds the username from the persisted
+template, so `-zip-DH4-`, `-speed-fast-`, `-norotate-true` (and country/isp/
+filter/ttl) SURVIVE a rotation — only the session id changes. That is what
+keeps a login session on one IP (`norotate`) while still letting you move to
+a fresh IP on demand. Targeting flags on `rotate` override the template;
+old state without a template falls back to the invocation's flags. A
+username with no sid is a rotating session (new IP every request).
+
+### 14c. HTTP mode (port 8080) for Multilogin
+
+NodeMaven's gate serves SOCKS5 on 1080 and HTTP CONNECT on 8080 with the
+SAME username/password and the SAME sticky exit (user-confirmed). Multilogin
+needs the HTTP method. With `--proxy …:8080:…` (or `--proxy-transport http`):
+
+* the NodeMaven policy renders as `http` (TCP only — Surge's `http`/`https`
+  types carry no UDP);
+* a SOCKS5 **UDP sibling** `NodeMaven-GB-UDP = socks5, …, 1080, …,
+  udp-relay=true` is added, and `PROTOCOL,STUN,NodeMaven-GB-UDP` (before the
+  process rules) routes WebRTC STUN through it — so WebRTC still rides the
+  residential exit instead of being REJECTed by the leak guard;
+* `verify` **[3/4]** checks credentials over HTTP; **[4/4]** does the SOCKS5
+  UDP ASSOCIATE on the sibling port 1080 (UDP ASSOCIATE is SOCKS5-only).
+
+Multilogin itself: proxy type **HTTP**, `gate.nodemaven.com:8080`, the same
+proxy username/password. Its exit IP is the UK residential exit.
+
+### 14d. Thunderbird rides the same residential IP as Chrome
+
+The default PROCESS-NAME rules now cover **Chrome AND Thunderbird**
+(`/Applications/Thunderbird.app/`, `include-children`), both pointing at the
+NodeMaven policy. `--process-rule` still replaces the default entirely if
+you want a custom set. Re-rendering is idempotent (both lines are owned and
+stripped/re-added on every setup/rotate/relay).
+
+### 14e. The TCP-OS fingerprint is still the exit's (not fixable client-side)
+
+HTTP mode changes nothing about §13: the TCP/JA4T OS guess is the
+residential exit peer's stack. No client library (uTLS, curl-impersonate,
+curl_cffi) rewrites the SYN through a terminating proxy — see §13e.
