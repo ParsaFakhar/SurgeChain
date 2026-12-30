@@ -694,7 +694,7 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     replaces the default entirely. Files: src/surge/mod.rs (+default test,
     ownership assertion), tests/surge.rs (render + idempotency assertions).
     Live macOS proof → TEST_PLAN (slice 61).
-57. TODO — full-proxy input `--proxy host:port:user:pass`: parse the
+57. IN PROGRESS — full-proxy input `--proxy host:port:user:pass`: parse the
     NodeMaven username tokens back into Location + UsernameOptions
     (country/region/city/zip/isp/sid/ttl/filter/speed/norotate/type/ipv4);
     persist the options + transport in state so `rotate` keeps the template
