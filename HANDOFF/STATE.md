@@ -726,12 +726,18 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     idempotent, socks5 has none) + ownership assertions. Files:
     src/surge/mod.rs, src/commands/mod.rs, tests/surge.rs. Live macOS proof
     → TEST_PLAN (61).
-59. IN PROGRESS — research (demand 2): can any library make the TCP/JA4T
-    handshake "perfect macOS" through the residential exit? Re-confirm
-    slice 52 with library specifics (uTLS/curl-impersonate/curl_cffi =
-    TLS only; the exit's kernel owns the SYN). SOURCES rows + RUNBOOK §13e
-    honest verdict + the only real levers (provider-side OS spoofing /
-    self-hosted macOS exit). Research-only, no code.
+59. DONE (run 38; research-only, no code changed; checks green on the
+    slice-58 tree: build OK, 393/0, clippy/fmt clean) — demand-2 verdict:
+    NO client-side library makes the TCP/JA4T handshake "perfect macOS"
+    through a residential SOCKS5/HTTP exit. uTLS/curl-impersonate/curl_cffi/
+    tls-impersonate-proxy shape TLS (JA3/JA4) + HTTP/2, not the kernel SYN;
+    the proxy terminates TCP so the site sees the exit peer's stack (FoxIO
+    primary + scrapfly guide). The TLS guess is already correct (Chromium,
+    end-to-end). Real levers are all exit-side: provider OS/TCP spoofing
+    (NodeMaven has none), a self-hosted macOS UK exit (out of scope), or a
+    userspace TCP stack ON the exit host. RUNBOOK §13e + 7 SOURCES run-38
+    rows (scrapfly, FoxIO re-confirm, uTLS secondary trio, Surge http manual,
+    PROTOCOL,STUN rule, user transcript, run-38 audit).
 60. TODO — "Mullvad didn't connect in Surge" first-attempt diagnosis
     (probable profile-not-active / congested Oslo relay; run 2 worked) +
     TEST_PLAN step + RUNBOOK §9 note. Docs.
@@ -741,9 +747,9 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 59 (research write-up: TCP-fingerprint libraries verdict → RUNBOOK
-§13e + SOURCES rows). Then 60 diagnosis docs, 61 final write-up. Slices
-55 (379/0), 56 (380/0), 57 (391/0), 58 (393/0) DONE.
+Slice 60 ("Mullvad didn't connect in Surge" first-attempt diagnosis +
+TEST_PLAN step + RUNBOOK §9 note). Then 61 final write-up. Slices 55–59
+DONE (393/0 on the current tree).
 Outstanding USER actions (unchanged): macOS build + TEST_PLAN A–M,
 NodeMaven dashboard "Enable UDP support" toggle, credential rotation +
 history purge (35ca652 — the run-38 "scrub" commit was empty; the

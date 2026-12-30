@@ -982,3 +982,45 @@ and the page's IP = the UK residential exit. The consistency line "TCP OS
 matches the UA" will read as a mismatch for a macOS UA — that is the
 inherent residential-proxy signature described in 13b, not a leak of the
 real IP or country.
+
+### 13e. "Is there a library that makes the handshake perfect macOS?" (run 38)
+
+Short answer: **no client-side library can do it through a residential
+SOCKS5/HTTP exit**, and nothing in surgechain can render it. This re-confirms
+13b with the specific tools people reach for (SOURCES run 38):
+
+* **uTLS, curl-impersonate, curl_cffi, tls-impersonate-proxy** shape the
+  **TLS ClientHello (JA3/JA4)** and HTTP/2 settings — they impersonate a
+  browser's *TLS*, not the operating system's *TCP*. The scrapfly TCP/IP
+  guide states it plainly: "curl-impersonate fixes TLS, not TCP … it can't
+  rewrite the SYN packet your kernel sends." Your TLS guess is already
+  correct ("Chromium", end-to-end through the chain — 13c); these tools
+  would change nothing the site flags here.
+* **Why the SYN is not yours to shape:** a forward proxy TERMINATES your
+  TCP connection and opens a NEW one to the target from its own machine.
+  The site reads the SYN of whoever dials the final connection — the
+  NodeMaven residential exit peer (Linux/Android), never the Mac. FoxIO
+  (JA4T's author): "When a device is connected through a Proxy, the TCP
+  fingerprint of the proxy is seen on the server side, not the client."
+  macOS's own clean-path signature (TTL 64, window 65535, options
+  M,N,W,N,N,T,S,E,E) is what a *direct* Mac connection shows; through the
+  proxy it is replaced.
+* **What WOULD change the TCP-OS line** (all exit-side, none a client
+  library):
+  1. a provider that does **OS/TCP spoofing on the exit host** (some
+     scraping proxies offer this; NodeMaven has **no OS targeting** — its
+     parameter set is fixed, 13b);
+  2. a **self-hosted macOS exit on a UK residential line** (out of scope —
+     loses the managed residential pool);
+  3. a **userspace TCP stack** (gVisor netstack, smoltcp, mTCP) tuned to a
+     macOS signature — but it must run ON the exit host, so it is still
+     exit-side, not something the Mac or surgechain can apply.
+* Tuning the **Mac's own kernel TCP** (sysctl window/options) changes a SYN
+  the site never sees through the proxy — pointless here. Spoofing the
+  User-Agent to Linux/Android is refused (browser hardening, forbidden by
+  the task; 13b).
+* Honesty: the mismatch is the **proxy being visible**, which is the honest
+  state of any residential exit. It is not a leak of the real IP or
+  country (the leak guard + [4/4] handle those — §12d). The RTT-gap and
+  MTU/MSS checks flag the multi-hop chain regardless of OS; that too is
+  inherent to proxying, not a bug.
