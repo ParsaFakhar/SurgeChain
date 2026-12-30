@@ -738,18 +738,25 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     userspace TCP stack ON the exit host. RUNBOOK §13e + 7 SOURCES run-38
     rows (scrapfly, FoxIO re-confirm, uTLS secondary trio, Surge http manual,
     PROTOCOL,STUN rule, user transcript, run-38 audit).
-60. IN PROGRESS — "Mullvad didn't connect in Surge" first-attempt diagnosis
-    (probable profile-not-active / congested Oslo relay; run 2 worked) +
-    TEST_PLAN step + RUNBOOK §9 note. Docs.
+60. DONE (run 38; docs-only, no code changed; checks green on the slice-58
+    tree: 393/0, clippy/fmt clean) — "Mullvad didn't connect in Surge"
+    diagnosis: tool side healthy ([1/4] handshake + [2/4] tunnel DNS passed);
+    run-1 doctor --network found NO Surge listener, run 2 did → PROBABLE
+    profile not reloaded/set active (or an old device key from a prior
+    setup); congested Oslo relay secondary. RUNBOOK §9 +2 symptom rows +
+    a labelled diagnosis paragraph; TEST_PLAN header 393 + new step N
+    (macOS test fix, stale-pin fall-through, Thunderbird, full --proxy /
+    HTTP mode, sticky rotate, Multilogin, HTTP-mode WebRTC) + run-38
+    unverified items.
 61. TODO — final write-up: RUNBOOK (§12/§13 + Thunderbird/HTTP/proxy-format),
     TEST_PLAN (macOS fixes + new features), CHANGELOG run 38, FINAL.md,
     SOURCES audit row, STATE done. Last slice.
 
 ## NEXT ACTION
 
-Slice 60 ("Mullvad didn't connect in Surge" first-attempt diagnosis +
-TEST_PLAN step + RUNBOOK §9 note). Then 61 final write-up. Slices 55–59
-DONE (393/0 on the current tree).
+Slice 61 (final write-up: RUNBOOK §12/§13 + Thunderbird/HTTP/--proxy docs,
+CHANGELOG run 38, FINAL.md rewrite, SOURCES audit row, STATE done; re-run
+full checks on the final tree). Last slice. Slices 55–60 DONE (393/0).
 Outstanding USER actions (unchanged): macOS build + TEST_PLAN A–M,
 NodeMaven dashboard "Enable UDP support" toggle, credential rotation +
 history purge (35ca652 — the run-38 "scrub" commit was empty; the

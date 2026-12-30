@@ -324,6 +324,23 @@ tail -40 ~/.surgechain/bridge.log      # the shim logs every dial, drop and reco
 | handshake ok, but every relay/port caps at the same speed | protocol-level shaping | §10b |
 | `state dir … not writable` | root-owned state from an old `sudo` run | §7 |
 | ipinfo shows Norway | Chrome not matching `PROCESS-NAME` | check the app path in the rule |
+| setup says handshake ok, but Surge's 'Mullvad' shows no live handshake | Surge is not running THIS profile (not reloaded/set active, or still on an old key from a previous setup) | reload Test.conf in Surge → set it active → Dashboard 'Mullvad' handshake; `doctor --network` must show "Surge's HTTP proxy answers on 127.0.0.1:6152" |
+| `verify` [3/4]/[4/4] say "bootstrap path — no usable Surge listener" although Surge is open | the profile is not active, so Surge's 6152 listener is not serving it (or the tunnel route failed) | activate the profile; if the listener answers but the route fails the label now says so (slice 55) — check the Mullvad handshake + Enhanced Mode |
+
+**"Mullvad didn't connect in Surge at all" (field 2026-12-30, run 1 Oslo).**
+The tool side was healthy: setup's `[1/4]` WireGuard handshake over TCP 443
+and `verify`'s `[2/4]` tunnel DNS both passed, so the shim → relay path
+worked. But `doctor --network` in that run found **no Surge HTTP listener**,
+while the next run (Berlin) did ("Surge's HTTP proxy answers on
+127.0.0.1:6152"). PROBABLE cause: after setup wrote the profile, Surge was
+not reloaded/set active on Test.conf (or was still holding an older device
+key from a previous setup — each setup registers a new key). The shim
+handshake being OK does NOT mean Surge connected: Surge must run the
+profile itself. Fix: Surge → Profile → reload Test.conf → set it active →
+Dashboard 'Mullvad' shows a live handshake; then `verify` routes [3/4]/[4/4]
+"through Surge". A congested Oslo tcp2udp relay is a secondary possibility
+(the Berlin switch worked) — `relay --mullvad-location '…'` swaps it. The
+run-1 `[4/4]` "os error 35" was a separate stale-pin bug, fixed in slice 55.
 
 ## 10. Hostile networks (Mullvad's API and endpoints filtered)
 

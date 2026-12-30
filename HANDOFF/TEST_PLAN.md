@@ -1,12 +1,15 @@
 # TEST_PLAN — what the Linux sandbox cannot run
 
-Run 36 Linux results (all green, crate 2.3.0, rustc 1.101.0):
-`cargo build --release` OK; `cargo test --release` **377 passed / 0 failed**;
+Run 38 Linux results (all green, crate 2.3.0, rustc 1.101.0):
+`cargo build --release` OK; `cargo test --release` **393 passed / 0 failed**;
 `cargo clippy --all-targets -- -D warnings` clean; `cargo fmt --check` clean.
 The shim overflow test passes on a kernel with `tcp_wmem` max 4 MB (24 MB flood).
 (Run 19: 247; run 21: 255; run 22: 274 → 278; run 23: 288; run 24: 293;
 run 25: 296; run 28: 306; run 30: 318 → 330; run 32: 341; run 35: 354;
-run 36: 373 → 377.)
+run 36: 373 → 377; run 38: 379 → 380 → 391 → 393.)
+The macOS-only install unit test that failed in the field
+(`first_on_path_picks_the_earliest_executable_copy`, /private/var vs /var)
+is fixed (slice 55) — expect the full suite green on macOS too.
 
 Everything below needs macOS (launchd, lsof, Surge) or live credentials.
 Run them in order on the Mac; each step says what to expect. The historical
@@ -411,6 +414,56 @@ surgechain verify --no-udp-check           # [4/4] skipped
 # Surge [MITM] hostnames and any TLS-intercepting antivirus first.
 ```
 
+## N. Run 38 fixes on the Mac (macOS test fix, [4/4] stale pin, Thunderbird, full --proxy / HTTP mode)
+
+Prereq: the new build installed (`cargo test --release` now passes the
+install test that failed in the field — slice 55). Surge ACTIVE on
+Test.conf, Enhanced Mode ON, Mullvad app QUIT.
+
+```bash
+# 0. The field's macOS unit-test failure is gone:
+cargo test --release            # expect 393 passed / 0 failed (incl. install::tests)
+
+# 1. "Mullvad didn't connect in Surge" (RUNBOOK §9): after setup, Surge must
+#    run the profile itself. Reload Test.conf → set it active → Dashboard
+#    'Mullvad' shows a live handshake. Then:
+surgechain doctor --network     # expect "Surge's HTTP proxy answers on 127.0.0.1:6152"
+surgechain verify               # [3/4]/[4/4] route "through Surge", not "bootstrap"
+#    If the listener answers but the tunnel route failed, the fallback label
+#    now says so (slice 55) instead of "no usable Surge listener".
+
+# 2. [4/4] stale-pin fall-through (slice 55): with several [Host] pins, a pin
+#    that accepts TCP but never answers SOCKS5 no longer fails the probe — it
+#    falls through to a working pin. A genuine timeout reads "the gateway
+#    accepted TCP but did not answer the SOCKS5 exchange in time", not the
+#    misleading "no TCP answer" / os error 35.
+surgechain verify               # [4/4] ✓ (UDP toggle ON) or the honest timeout
+
+# 3. Thunderbird rides the residential exit (slice 56):
+grep -n 'Thunderbird.app' <the profile>   # PROCESS-NAME,...,NodeMaven-GB,include-children
+#    Thunderbird → About → troubleshooting / an IP-check mail header shows the
+#    SAME UK residential IP as Chrome (both ride NodeMaven-GB).
+
+# 4. Full --proxy input + sticky rotate (slice 57), HTTP for Multilogin:
+surgechain setup --dry-run \
+  --proxy 'gate.nodemaven.com:8080:<USER>-country-gb-zip-DH4-sid-<13chars>-speed-fast-norotate-true:<PASS>'
+#    expect: NodeMaven-GB = http, gate.nodemaven.com, 8080 (no udp-relay on http),
+#    NodeMaven-GB-UDP = socks5, ... 1080 udp-relay=true, PROTOCOL,STUN,NodeMaven-GB-UDP
+#    before the process rules, username keeps -zip-DH4-...-norotate-true.
+surgechain setup --proxy '<same>' --mullvad-account '<16 digits>' \
+  --mullvad-location 'Norway/Oslo' --conf <profile> --install-service
+surgechain rotate               # new sid; -zip-DH4- / -speed-fast- / -norotate-true KEPT
+grep -n 'sid-' <the profile>    # the sid changed, the rest of the username did not
+#    Multilogin: proxy type HTTP, gate.nodemaven.com:8080, same user/pass →
+#    the profile's exit IP is the UK residential (same as the SOCKS5 path).
+
+# 5. HTTP-mode WebRTC (slice 58): with the UDP toggle ON, browserleaks.com/webrtc
+#    srflx = the UK residential IP (STUN rides the SOCKS5 sibling :1080).
+surgechain verify               # [4/4] uses the SOCKS5 sibling port in HTTP mode
+#    ips.al/tls: TCP OS Linux/Android (exit peer, §13e — no client library fixes
+#    it), TLS Chromium. The HTTP/SOCKS5 same-exit fact is user-confirmed.
+```
+
 ## Still unverified after this plan
 
 - Real hostile-network behavior (ISP/DPI filtering) — only the user's network
@@ -453,4 +506,12 @@ surgechain verify --no-udp-check           # [4/4] skipped
   user's Mac (§13d expectations).
 - The §12 Surge settings checklist values on the user's Surge version
   (vif-lockdown is 6.13+ beta; the DNS-section defaults were read from the
-  official manual, not measured on his Mac).
+  official manual, not measured on his Mac).- Run 38 (step N): the macOS install-test fix and the [4/4] stale-pin
+  fall-through are unit/integration-tested on Linux (incl. a 127.0.0.2
+  blackhole pin), not on the user's Mac; Thunderbird's real egress IP
+  matching Chrome's; the full --proxy sticky rotate keeping zip/speed/
+  norotate live; Multilogin over HTTP 8080 reaching the UK exit; HTTP-mode
+  WebRTC STUN riding the SOCKS5 sibling :1080 (the sibling rendering + the
+  [4/4] sibling-port routing are tested offline, the live chain is not);
+  the "Mullvad didn't connect in Surge" diagnosis (profile-not-active is
+  PROBABLE from the transcripts, not reproduced here).
