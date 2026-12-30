@@ -738,7 +738,7 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     userspace TCP stack ON the exit host. RUNBOOK §13e + 7 SOURCES run-38
     rows (scrapfly, FoxIO re-confirm, uTLS secondary trio, Surge http manual,
     PROTOCOL,STUN rule, user transcript, run-38 audit).
-60. TODO — "Mullvad didn't connect in Surge" first-attempt diagnosis
+60. IN PROGRESS — "Mullvad didn't connect in Surge" first-attempt diagnosis
     (probable profile-not-active / congested Oslo relay; run 2 worked) +
     TEST_PLAN step + RUNBOOK §9 note. Docs.
 61. TODO — final write-up: RUNBOOK (§12/§13 + Thunderbird/HTTP/proxy-format),
