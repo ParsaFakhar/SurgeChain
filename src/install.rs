@@ -416,13 +416,18 @@ mod tests {
         let new = tmp.path().join("new");
         let old_p = exe_file(&old, b"old build");
         exe_file(&new, b"new build");
-        // `old` sorts first: it is what plain `surgechain` runs.
+        // `old` sorts first: it is what plain `surgechain` runs. The winner
+        // is canonicalized (symlinks resolved), so compare canonical paths:
+        // on macOS the tempdir lives under /var/folders, a symlink to
+        // /private/var/folders (field report 2026-12-30: left=/private/var…,
+        // right=/var… failed only on macOS).
+        let canon = |p: PathBuf| fs::canonicalize(&p).unwrap_or(p);
         let entries = vec![empty.clone(), old.clone(), new.clone()];
-        assert_eq!(first_on_path_in(&entries), Some(old_p));
+        assert_eq!(first_on_path_in(&entries), Some(canon(old_p)));
         // Without the earlier dir, the later copy wins.
         assert_eq!(
             first_on_path_in(&[empty, new.clone()]),
-            Some(new.join("surgechain"))
+            Some(canon(new.join("surgechain")))
         );
         assert_eq!(first_on_path_in(&[]), None);
     }

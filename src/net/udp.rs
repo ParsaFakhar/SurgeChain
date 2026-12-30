@@ -88,7 +88,9 @@ impl UdpResult {
                  Setup (the account e-mail/password is a different pair).",
             ),
             UdpKind::Network => Some(
-                "no TCP answer from the gateway: check this machine's network/firewall, \
+                "no usable SOCKS5 answer from the gateway (no TCP answer, or TCP accepted \
+                 but the exchange timed out): check this machine's network/firewall and the \
+                 pinned [Host] IPs (a stale pin can blackhole — re-run setup to re-resolve), \
                  or pass --no-udp-check to skip",
             ),
             UdpKind::NoAnswer => Some(
@@ -125,75 +127,101 @@ pub fn check(
     timeout: Duration,
 ) -> UdpResult {
     let tcp_budget = timeout.min(TCP_BUDGET_CAP);
-    let mut stream = match dial(host, port, host_ips, tcp_budget) {
-        Ok(s) => s,
+    let candidates = match candidates(host, port, host_ips) {
+        Ok(c) => c,
         Err(e) => return UdpResult::err(UdpKind::Network, e),
     };
-    let (mut relay, bnd_unspecified) = match associate(&mut stream, username, password) {
-        Ok(a) => a,
-        Err((kind, detail)) => return UdpResult::err(kind, detail),
-    };
-    if bnd_unspecified {
-        if let Some(ip) = gateway_ips.iter().find_map(|s| s.parse::<IpAddr>().ok()) {
-            relay.set_ip(ip);
-        } else if relay.ip().is_loopback() {
-            return UdpResult::err(
-                UdpKind::Other,
-                "the gateway returned an unspecified UDP relay address (0.0.0.0) and the \
-                 control connection runs through the local forwarder, so the TCP peer is \
-                 not the gateway; no pinned gateway IPs are known — re-run setup so the \
-                 [Host] pin exists",
-            );
+    // Try EVERY candidate through the whole SOCKS5 exchange, not just the
+    // first one that accepts TCP. A stale pinned IP can complete the TCP
+    // handshake (kernel backlog / load balancer) yet never answer the
+    // greeting; stopping there surfaced as a misleading "no TCP answer"
+    // even though other pins worked (field report 2026-12-30: run 1 had a
+    // single stale pin and failed with os error 35 EAGAIN; run 2 had five
+    // pins and worked). Definitive answers (Refused/Auth/Other) stop at
+    // once; only a transport/timeout failure falls through to the next pin.
+    let mut last: Option<(UdpKind, String)> = None;
+    for addr in candidates {
+        let mut stream = match TcpStream::connect_timeout(&addr, tcp_budget) {
+            Ok(s) => s,
+            Err(e) => {
+                last = Some((UdpKind::Network, format!("{addr}: {e}")));
+                continue;
+            }
+        };
+        // connect_timeout flips the socket non-blocking internally; make the
+        // blocking + SO_RCVTIMEO semantics explicit so a slow gateway reads
+        // as a timeout, not an instant EAGAIN (macOS os error 35).
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(tcp_budget));
+        let _ = stream.set_write_timeout(Some(tcp_budget));
+        let (mut relay, bnd_unspecified) = match associate(&mut stream, username, password) {
+            Ok(a) => a,
+            Err((kind, detail)) => {
+                if kind == UdpKind::Network {
+                    last = Some((kind, detail));
+                    continue;
+                }
+                return UdpResult::err(kind, detail);
+            }
+        };
+        if bnd_unspecified {
+            if let Some(ip) = gateway_ips.iter().find_map(|s| s.parse::<IpAddr>().ok()) {
+                relay.set_ip(ip);
+            } else if relay.ip().is_loopback() {
+                return UdpResult::err(
+                    UdpKind::Other,
+                    "the gateway returned an unspecified UDP relay address (0.0.0.0) and the \
+                     control connection runs through the local forwarder, so the TCP peer is \
+                     not the gateway; no pinned gateway IPs are known — re-run setup so the \
+                     [Host] pin exists",
+                );
+            }
         }
+        let wait = timeout.min(UDP_WAIT_CAP);
+        // The TCP control connection must stay open for the association to live.
+        let exit = whoami_via_relay(relay, wait);
+        drop(stream);
+        return match exit {
+            Some(ip) => UdpResult {
+                ok: true,
+                kind: UdpKind::Ok,
+                exit_ip: Some(ip.clone()),
+                detail: Some(format!("UDP relay {relay}, whoami exit {ip}")),
+            },
+            None => UdpResult::err(
+                UdpKind::NoAnswer,
+                format!(
+                    "UDP relay {relay} accepted the association but no whoami answer came back"
+                ),
+            ),
+        };
     }
-    let wait = timeout.min(UDP_WAIT_CAP);
-    // The TCP control connection must stay open for the association to live.
-    let exit = whoami_via_relay(relay, wait);
-    drop(stream);
-    match exit {
-        Some(ip) => UdpResult {
-            ok: true,
-            kind: UdpKind::Ok,
-            exit_ip: Some(ip.clone()),
-            detail: Some(format!("UDP relay {relay}, whoami exit {ip}")),
-        },
-        None => UdpResult::err(
-            UdpKind::NoAnswer,
-            format!("UDP relay {relay} accepted the association but no whoami answer came back"),
-        ),
-    }
+    let (kind, detail) = last.unwrap_or((
+        UdpKind::Network,
+        format!("no TCP answer from {host}:{port}"),
+    ));
+    UdpResult::err(kind, detail)
 }
 
-/// Dial the SOCKS5 server: pinned IPs first (no local DNS), then the
-/// hostname via the system resolver. Every candidate gets the budget.
-fn dial(host: &str, port: u16, host_ips: &[String], budget: Duration) -> Result<TcpStream, String> {
-    let mut candidates: Vec<SocketAddr> = Vec::new();
+/// Candidate SOCKS5 endpoints: pinned IPs first (no local DNS), then the
+/// hostname via the system resolver when nothing is pinned.
+fn candidates(host: &str, port: u16, host_ips: &[String]) -> Result<Vec<SocketAddr>, String> {
+    let mut v: Vec<SocketAddr> = Vec::new();
     for ip in host_ips {
         if let Ok(ip) = ip.parse::<IpAddr>() {
-            candidates.push(SocketAddr::new(ip, port));
+            v.push(SocketAddr::new(ip, port));
         }
     }
-    if candidates.is_empty() {
+    if v.is_empty() {
         match (host, port).to_socket_addrs() {
-            Ok(addrs) => candidates.extend(addrs),
+            Ok(addrs) => v.extend(addrs),
             Err(e) => return Err(format!("cannot resolve {host}: {e}")),
         }
     }
-    if candidates.is_empty() {
+    if v.is_empty() {
         return Err(format!("no addresses for {host}:{port}"));
     }
-    let mut last = String::new();
-    for addr in candidates {
-        match TcpStream::connect_timeout(&addr, budget) {
-            Ok(s) => {
-                let _ = s.set_read_timeout(Some(budget));
-                let _ = s.set_write_timeout(Some(budget));
-                return Ok(s);
-            }
-            Err(e) => last = format!("{addr}: {e}"),
-        }
-    }
-    Err(format!("no TCP answer from {host}:{port} ({last})"))
+    Ok(v)
 }
 
 /// SOCKS5 greeting + RFC 1929 auth + UDP ASSOCIATE (CMD 3). Returns the
@@ -204,7 +232,22 @@ fn associate(
     username: &str,
     password: &str,
 ) -> Result<(SocketAddr, bool), (UdpKind, String)> {
-    let net = |e: std::io::Error| (UdpKind::Network, format!("SOCKS5 exchange failed: {e}"));
+    let net = |e: std::io::Error| {
+        // A read/write timeout (macOS EAGAIN os error 35, Linux EAGAIN 11,
+        // or TimedOut) means TCP connected but the gateway never answered
+        // this step — not "no TCP answer". Name it honestly so the caller
+        // can fall through to the next pinned IP.
+        if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut {
+            (
+                UdpKind::Network,
+                "the gateway accepted TCP but did not answer the SOCKS5 exchange in time \
+                 (timeout)"
+                    .to_string(),
+            )
+        } else {
+            (UdpKind::Network, format!("SOCKS5 exchange failed: {e}"))
+        }
+    };
     // Offer no-auth AND user/pass; the gateway picks.
     s.write_all(&[5, 2, 0, 2]).map_err(net)?;
     let mut m = [0u8; 2];

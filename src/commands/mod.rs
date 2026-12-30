@@ -1939,7 +1939,9 @@ fn api_client(dir: &Path, account: Option<&str>, api_proxy: Option<&str>) -> Res
         "  api.mullvad.net is unreachable directly: {direct_err}"
     ));
     let mut last_err = direct_err;
+    let mut surge_listened = false;
     if let Some(sproxy) = surge_http_proxy() {
+        surge_listened = true;
         log::info(format!(
             "  Surge's HTTP proxy answers on {sproxy} - trying it (exits via Mullvad)"
         ));
@@ -1952,10 +1954,14 @@ fn api_client(dir: &Path, account: Option<&str>, api_proxy: Option<&str>) -> Res
         }
     }
     if let Some(proxy) = nm_proxy_from_dir(dir) {
-        log::info(
+        log::info(if surge_listened {
+            "  Surge's listener answered but its tunnel route failed (is the profile \
+             active and the Mullvad handshake up?) - retrying the API through NodeMaven \
+             directly (the credentials setup saved)"
+        } else {
             "  retrying the API through NodeMaven directly (bootstrap path: \
-             no usable Surge listener; the credentials setup saved)",
-        );
+             no usable Surge listener; the credentials setup saved)"
+        });
         match probe_route(account, Some(&proxy)) {
             Ok(()) => {
                 log::ok("  api.mullvad.net reachable through NodeMaven");
@@ -2020,14 +2026,19 @@ fn api_relays(
             Err(e) => last_err = e,
         }
     }
-    // Bootstrap: no usable Surge listener (first setup has no tunnel yet).
     // NodeMaven directly is the one path this tool already trusts — it sees
-    // the hostname, not the TLS contents.
+    // the hostname, not the TLS contents. When Surge's listener answered but
+    // its tunnel route failed, say so instead of claiming "no listener"
+    // (field report 2026-12-30: `devices` printed both contradictory lines).
     if let Some(proxy) = nm_proxy {
-        log::info(
+        log::info(if sproxy.is_some() {
+            "  Surge's listener answered but its tunnel route failed (is the profile \
+             active and the Mullvad handshake up?) - retrying the API through NodeMaven \
+             directly (it sees the hostname, not the TLS contents)"
+        } else {
             "  retrying the API through NodeMaven directly (bootstrap path: \
-             no usable Surge listener; it sees the hostname, not the TLS contents)",
-        );
+             no usable Surge listener; it sees the hostname, not the TLS contents)"
+        });
         let mv3 = Mullvad::with_defaults(account, Some(proxy))?;
         match mv3.relays_raw() {
             Ok(raw) => {
@@ -2162,7 +2173,9 @@ pub fn nm_check_routed_with_target(
     timeout: Duration,
     url: &str,
 ) -> nodemaven::CheckResult {
-    if let Some(upstream) = surge_listener() {
+    let listener = surge_listener();
+    let had_listener = listener.is_some();
+    if let Some(upstream) = listener {
         match crate::net::ConnectForwarder::spawn(upstream, &format!("{host}:{port}")) {
             Ok(fwd) => {
                 log::info(format!(
@@ -2189,7 +2202,12 @@ pub fn nm_check_routed_with_target(
             )),
         }
     }
-    log::info("  route: direct to NodeMaven (bootstrap path — no usable Surge listener)");
+    log::info(if had_listener {
+        "  route: direct to NodeMaven (Surge's listener answered but its tunnel route \
+         failed — bootstrap dial; is the profile active and the handshake up?)"
+    } else {
+        "  route: direct to NodeMaven (bootstrap path — no usable Surge listener)"
+    });
     nodemaven::check_with_target(username, password, host, port, timeout, url)
 }
 
@@ -2205,7 +2223,9 @@ pub fn nm_check_routed_with_target(
 /// IPs: through the forwarder the TCP peer is 127.0.0.1, not the gateway.
 fn udp_check_routed(nm: &state::NodeMavenState, timeout: Duration) -> crate::net::udp::UdpResult {
     use crate::net::udp::{self, UdpKind};
-    if let Some(upstream) = surge_listener() {
+    let listener = surge_listener();
+    let had_listener = listener.is_some();
+    if let Some(upstream) = listener {
         match crate::net::ConnectForwarder::spawn(upstream, &format!("{}:{}", nm.host, nm.port)) {
             Ok(fwd) => {
                 log::info(format!(
@@ -2234,7 +2254,12 @@ fn udp_check_routed(nm: &state::NodeMavenState, timeout: Duration) -> crate::net
             )),
         }
     }
-    log::info("  route: direct to NodeMaven (bootstrap path — no usable Surge listener)");
+    log::info(if had_listener {
+        "  route: direct to NodeMaven (Surge's listener answered but its tunnel route \
+         failed — bootstrap dial; is the profile active and the handshake up?)"
+    } else {
+        "  route: direct to NodeMaven (bootstrap path — no usable Surge listener)"
+    });
     udp::check(
         &nm.username,
         &nm.password,

@@ -654,15 +654,21 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 54. DONE (run 38) — session-start audit above + baseline 377/0 green on
     the unchanged code; LAST_RUN claims verified by code read; new demands
     sliced 55–61. Reopened by the user's field results, not by code drift.
-55. IN PROGRESS — macOS field bugfixes: (a) install test canonicalizes the
-    expected path (test-only); (b) udp.rs iterates ALL pinned/resolved
-    candidates through the SOCKS5 exchange, maps WouldBlock/TimedOut to an
-    honest "accepted TCP, no SOCKS5 answer within Ns" detail, resets
-    nonblocking after connect_timeout; (c) api_client/api_relays fallback
-    label distinguishes "Surge listener answered but its tunnel route
-    failed" from "no usable Surge listener". Files: src/install.rs,
-    src/net/udp.rs, src/commands/mod.rs, tests/udp_relay.rs (or unit).
-    macOS-only symptoms → TEST_PLAN step; Linux checks must stay green.
+55. DONE (run 38; checks green: build OK, 379/0 (+2), clippy -D warnings
+    exit 0, fmt exit 0) — macOS field bugfixes: (a) install test compares
+    canonical paths (fs::canonicalize), fixing the /private/var vs /var
+    macOS-only failure (test-only); (b) udp.rs check() iterates ALL
+    pinned/resolved candidates through the whole SOCKS5 exchange (a stale
+    pin that accepts TCP but never answers falls through to the next),
+    maps WouldBlock/TimedOut to an honest "accepted TCP, did not answer …
+    timeout" detail, resets nonblocking after connect_timeout, Network
+    hint names the stale [Host] pin; +2 tests (silent-TCP honest timeout,
+    stale-first-pin fall-through on 127.0.0.2); (c) api_client/api_relays/
+    nm_check_routed/udp_check_routed fallback labels distinguish "Surge
+    listener answered but its tunnel route failed" from "no usable Surge
+    listener" (nm_route label assertion updated). Files: src/install.rs,
+    src/net/udp.rs, src/commands/mod.rs, tests/udp.rs, tests/nm_route.rs.
+    Live macOS proof → TEST_PLAN (slice 61).
 56. TODO — Thunderbird rides the residential exit: default PROCESS-NAME
     rule becomes Chrome + Thunderbird (/Applications/Thunderbird.app/,
     include-children); --process-rule override still replaces. File:
@@ -697,10 +703,9 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 55 (macOS field bugfixes: install test canonicalization, udp.rs
-candidate iteration + EAGAIN mapping, route fallback label). Then 56
-Thunderbird, 57 --proxy parse+persist+rotate, 58 HTTP mode, 59 research,
-60 diagnosis, 61 write-up.
+Slice 56 (Thunderbird default PROCESS-NAME rule alongside Chrome). Then
+57 --proxy parse+persist+rotate, 58 HTTP mode, 59 research, 60 diagnosis,
+61 write-up. Slice 55 DONE (379/0).
 Outstanding USER actions (unchanged): macOS build + TEST_PLAN A–M,
 NodeMaven dashboard "Enable UDP support" toggle, credential rotation +
 history purge (35ca652 — the run-38 "scrub" commit was empty; the
@@ -718,7 +723,8 @@ Run 38: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
 4 cores. Unchecked range HANDOFF-only (user LAST_RUN rewrite + an empty
 "scrub" commit); code identical to run 37. Baseline re-run green BEFORE
 any change (build OK, 377/0, clippy/fmt exit 0). macOS-only field bugs
-verified by code read; their live proof is in TEST_PLAN.
+verified by code read; their live proof is in TEST_PLAN. Slice 55 landed:
+379/0 (+2 UDP tests), clippy/fmt clean.
 Run 37: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
 4 cores. No unchecked work (HEAD = the slice-53 done commit); all checks
 re-run green on the final tree (build OK, 377/0, clippy/fmt exit 0).

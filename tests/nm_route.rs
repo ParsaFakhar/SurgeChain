@@ -454,8 +454,10 @@ fn verify_tries_surge_first_and_labels_the_direct_fallback() {
         "{t}"
     );
     assert!(t.contains("retrying directly (bootstrap path)"), "{t}");
+    // Surge's listener WAS up (its tunnel route failed), so the fallback is
+    // labeled as such — not "no usable Surge listener" (slice 55c).
     assert!(
-        t.contains("route: direct to NodeMaven (bootstrap path"),
+        t.contains("route: direct to NodeMaven (Surge's listener answered but its tunnel route"),
         "{t}"
     );
     let heads = surge.heads.lock().unwrap();

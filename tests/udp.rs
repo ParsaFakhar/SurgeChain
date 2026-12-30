@@ -435,3 +435,59 @@ fn dead_port_is_network() {
     assert!(!r.ok);
     assert_eq!(r.kind, UdpKind::Network);
 }
+
+/// A listener that is bound but never accepts: the kernel completes the TCP
+/// handshake into the backlog, so connect succeeds, but no SOCKS5 answer
+/// ever comes — the field's stale-pin blackhole (os error 35 EAGAIN).
+#[test]
+fn tcp_accepted_but_silent_is_an_honest_network_timeout() {
+    let blackhole = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = blackhole.local_addr().unwrap().port();
+    let r = udp::check(
+        "u",
+        "p",
+        "127.0.0.1",
+        port,
+        &["127.0.0.1".to_string()],
+        &[],
+        Duration::from_secs(1),
+    );
+    assert!(!r.ok);
+    assert_eq!(r.kind, UdpKind::Network);
+    assert!(r.hint().unwrap().contains("stale pin"));
+    let detail = r.detail.unwrap();
+    assert!(
+        detail.contains("did not answer") && detail.contains("timeout"),
+        "expected an honest timeout detail, got: {detail}"
+    );
+    drop(blackhole);
+}
+
+/// The first pinned IP blackholes at the SOCKS5 layer; the probe must fall
+/// through to the next pin and succeed (field run 1 vs run 2). The two pins
+/// share the gateway port but sit on different loopback addresses.
+#[test]
+#[cfg(target_os = "linux")]
+fn stale_first_pin_falls_through_to_a_working_one() {
+    let g = spawn(Mode::Auth);
+    let port = g.tcp.port();
+    // Same port, different loopback IP: bound, never accepted.
+    let blackhole = TcpListener::bind(("127.0.0.2", port)).unwrap();
+    let r = udp::check(
+        "u",
+        "p",
+        "nonexistent.invalid",
+        port,
+        &["127.0.0.2".to_string(), "127.0.0.1".to_string()],
+        &[],
+        Duration::from_secs(2),
+    );
+    assert!(
+        r.ok,
+        "expected fall-through to the working pin: {:?}",
+        r.detail
+    );
+    assert_eq!(r.kind, UdpKind::Ok);
+    assert_eq!(r.exit_ip.as_deref(), Some(EXIT));
+    drop(blackhole);
+}
