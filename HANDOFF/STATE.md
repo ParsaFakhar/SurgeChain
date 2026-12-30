@@ -686,25 +686,34 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     listener" (nm_route label assertion updated). Files: src/install.rs,
     src/net/udp.rs, src/commands/mod.rs, tests/udp.rs, tests/nm_route.rs.
     Live macOS proof → TEST_PLAN (slice 61).
-56. IN PROGRESS — Thunderbird rides the residential exit: default PROCESS-NAME
-    rule becomes Chrome + Thunderbird (/Applications/Thunderbird.app/,
-    include-children); --process-rule override still replaces. File:
-    src/surge/mod.rs + tests. Surge semantics from existing SOURCES.
+56. DONE (run 38; checks green: build OK, 380/0 (+1), clippy/fmt clean) —
+    Thunderbird rides the residential exit: default PROCESS-NAME rule is now
+    Chrome + Thunderbird (/Applications/Thunderbird.app/,NodeMaven-GB,
+    include-children); both point at the NodeMaven policy so is_owned_rule
+    strips/re-renders them idempotently; --process-rule override still
+    replaces the default entirely. Files: src/surge/mod.rs (+default test,
+    ownership assertion), tests/surge.rs (render + idempotency assertions).
+    Live macOS proof → TEST_PLAN (slice 61).
 57. TODO — full-proxy input `--proxy host:port:user:pass`: parse the
     NodeMaven username tokens back into Location + UsernameOptions
     (country/region/city/zip/isp/sid/ttl/filter/speed/norotate/type/ipv4);
-    persist the options in state so `rotate` keeps the template and only
-    swaps sid (sticky norotate login). SOCKS5 path first. Files:
-    src/nodemaven/mod.rs (parser), src/cli.rs (--proxy), src/state.rs
-    (options), src/commands/mod.rs (setup/rotate), src/config.rs + tests.
-58. TODO — HTTP proxy mode (port 8080, Multilogin): Surge [Proxy]
-    `NodeMaven-GB = http,…,8080,user,pass,underlying-proxy=Mullvad` +
-    a SOCKS5 UDP sibling `NodeMaven-GB-UDP = socks5,…,1080,…,udp-relay=true`
-    + `PROTOCOL,STUN,NodeMaven-GB-UDP` rule (http/https types carry no UDP —
-    Surge manual); [3/4] check via http proxy; [4/4] via the sibling SOCKS5
-    (same creds = same exit, user-confirmed). Files: src/surge/mod.rs,
-    src/nodemaven/mod.rs (http check), src/commands/mod.rs, src/net/udp.rs
-    wiring + tests.
+    persist the options + transport in state so `rotate` keeps the template
+    and only swaps sid (sticky norotate login). Transport detected from the
+    port (8080=http for Multilogin, 1080=socks5) or explicit; [3/4] credential
+    check + Surge [Proxy] line become transport-aware (http vs socks5) so TCP
+    HTTP mode is fully usable end-to-end. UDP routing is slice 58. Files:
+    src/nodemaven/mod.rs (parser + http check), src/cli.rs (--proxy),
+    src/state.rs (options+transport), src/surge/mod.rs (proxy line),
+    src/commands/mod.rs (setup/rotate), src/config.rs + tests.
+58. TODO — HTTP-mode UDP/WebRTC routing (slice 57 makes TCP HTTP mode
+    usable; http/https proxies carry no UDP — Surge manual): add a SOCKS5
+    UDP sibling `NodeMaven-GB-UDP = socks5,…,1080,…,udp-relay=true,
+    underlying-proxy=Mullvad` + `PROTOCOL,STUN,NodeMaven-GB-UDP` rule so
+    WebRTC STUN rides the residential exit while TCP rides the http policy;
+    [4/4] UDP check via the sibling SOCKS5 (same creds = same exit,
+    user-confirmed). Without this, HTTP-mode WebRTC UDP fail-closes (REJECT,
+    no leak). Files: src/surge/mod.rs, src/commands/mod.rs (udp_check_routed
+    sibling port), tests.
 59. TODO — research (demand 2): can any library make the TCP/JA4T
     handshake "perfect macOS" through the residential exit? Re-confirm
     slice 52 with library specifics (uTLS/curl-impersonate/curl_cffi =
@@ -720,9 +729,11 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
 
 ## NEXT ACTION
 
-Slice 56 (Thunderbird default PROCESS-NAME rule alongside Chrome). Then
-57 --proxy parse+persist+rotate, 58 HTTP mode, 59 research, 60 diagnosis,
-61 write-up. Slice 55 DONE (379/0).
+Slice 57 (--proxy host:port:user:pass parse + username-token parser +
+persisted options + rotate template preservation + transport-aware TCP
+check/render). Then 58 HTTP-mode UDP routing (SOCKS5 sibling +
+PROTOCOL,STUN + [4/4] via sibling), 59 research, 60 diagnosis, 61 write-up.
+Slices 55 (379/0) and 56 (380/0) DONE.
 Outstanding USER actions (unchanged): macOS build + TEST_PLAN A–M,
 NodeMaven dashboard "Enable UDP support" toggle, credential rotation +
 history purge (35ca652 — the run-38 "scrub" commit was empty; the
@@ -741,7 +752,7 @@ Run 38: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
 "scrub" commit); code identical to run 37. Baseline re-run green BEFORE
 any change (build OK, 377/0, clippy/fmt exit 0). macOS-only field bugs
 verified by code read; their live proof is in TEST_PLAN. Slice 55 landed:
-379/0 (+2 UDP tests), clippy/fmt clean.
+379/0 (+2 UDP tests); slice 56 landed: 380/0 (+1), clippy/fmt clean.
 Run 37: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
 4 cores. No unchecked work (HEAD = the slice-53 done commit); all checks
 re-run green on the final tree (build OK, 377/0, clippy/fmt exit 0).

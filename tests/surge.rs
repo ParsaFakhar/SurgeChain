@@ -106,6 +106,7 @@ fn new_file_renders_a_complete_profile() {
         "endpoint = 127.0.0.1:51820, keepalive = 25",
         "IP-CIDR,176.125.235.72/32,DIRECT,no-resolve",
         "PROCESS-NAME,/Applications/Google Chrome.app/,NodeMaven-GB,include-children",
+        "PROCESS-NAME,/Applications/Thunderbird.app/,NodeMaven-GB,include-children",
         "FINAL,Mullvad",
         MARKER_OPEN,
     ] {
@@ -211,6 +212,14 @@ fn legacy_python_template_is_taken_over_without_duplicates() {
             "PROCESS-NAME,/Applications/Google Chrome.app/,NodeMaven-GB"
         ),
         1
+    );
+    assert_eq!(
+        count(
+            &out,
+            "PROCESS-NAME,/Applications/Thunderbird.app/,NodeMaven-GB"
+        ),
+        1,
+        "Thunderbird rule duplicated on re-render"
     );
     assert_eq!(
         count_key(&out, "tun-excluded-routes"),

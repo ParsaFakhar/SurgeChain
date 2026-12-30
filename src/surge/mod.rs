@@ -71,7 +71,8 @@ pub struct ProfileParams {
     pub nm_username: String,
     pub nm_password: String,
     pub nm_country_label: String,
-    /// Full rule line; empty -> the Python default (Chrome, include-children).
+    /// Full rule line(s); empty -> the default (Chrome + Thunderbird,
+    /// include-children). A non-empty value replaces the default entirely.
     pub process_rule: String,
 }
 
@@ -121,9 +122,15 @@ impl std::fmt::Debug for ProfileParams {
 impl ProfileParams {
     fn process_rule_or_default(&self) -> String {
         if self.process_rule.trim().is_empty() {
+            // Chrome AND Thunderbird ride the residential exit (user demand
+            // 2026-12-30: the mail client must show the same UK IP as the
+            // browser). include-children covers each app's helper processes.
+            // Both lines point at the NodeMaven policy, so is_owned_rule
+            // strips/re-renders them idempotently.
             format!(
-                "PROCESS-NAME,/Applications/Google Chrome.app/,{},include-children",
-                self.nm_proxy_name
+                "PROCESS-NAME,/Applications/Google Chrome.app/,{},include-children\n\
+                 PROCESS-NAME,/Applications/Thunderbird.app/,{},include-children",
+                self.nm_proxy_name, self.nm_proxy_name
             )
         } else {
             self.process_rule.clone()
@@ -744,6 +751,10 @@ mod tests {
             "PROCESS-NAME,/Applications/Google Chrome.app/,NodeMaven-GB,include-children",
             &p
         ));
+        assert!(is_owned_rule(
+            "PROCESS-NAME,/Applications/Thunderbird.app/,NodeMaven-GB,include-children",
+            &p
+        ));
         assert!(!is_owned_rule(
             "PROCESS-NAME,/Applications/Safari.app/,OtherProxy",
             &p
@@ -753,6 +764,28 @@ mod tests {
             &p
         ));
         assert!(!is_owned_rule("IP-CIDR,10.0.0.0/8,DIRECT,no-resolve", &p));
+    }
+
+    #[test]
+    fn default_process_rule_covers_chrome_and_thunderbird() {
+        let p = ProfileParams {
+            nm_proxy_name: "NodeMaven-GB".into(),
+            ..Default::default()
+        };
+        let default = p.process_rule_or_default();
+        assert!(default.contains(
+            "PROCESS-NAME,/Applications/Google Chrome.app/,NodeMaven-GB,include-children"
+        ));
+        assert!(default
+            .contains("PROCESS-NAME,/Applications/Thunderbird.app/,NodeMaven-GB,include-children"));
+        // An explicit override replaces the default entirely.
+        let overridden = ProfileParams {
+            process_rule: "PROCESS-NAME,/Applications/Firefox.app/,NodeMaven-GB".into(),
+            ..p.clone()
+        };
+        let rule = overridden.process_rule_or_default();
+        assert!(rule.contains("Firefox"));
+        assert!(!rule.contains("Thunderbird"));
     }
 
     #[test]
