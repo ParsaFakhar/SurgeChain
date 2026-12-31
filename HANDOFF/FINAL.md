@@ -5,6 +5,19 @@ Chain: app → Surge VIF → NodeMaven residential (UK/BT) → Mullvad WireGuard
 is the CI/sandbox platform. Run 38 reopened the run-36 PROJECT COMPLETE
 with the user's field transcripts + three new demands.
 
+## Run 39 addendum (2027-01-01) — notes reconciliation, no code change
+
+The user replaced LAST_RUN.md (f079193) with a note granting full authority
+to resolve the conflicting md notes left by runs 37–38. Slice 62 (docs-only)
+reconciled them: removed the stale duplicate "USER actions … A–M" paragraph
+in STATE NEXT ACTION (a run-37 leftover contradicting the current A–N / 393),
+and corrected the "password still in LAST_RUN" wording below — the CURRENT
+LAST_RUN.md is clean (0 credential tokens, verified); the secrets remain only
+in git history. Baseline re-verified green on the unchanged code (fresh
+rustup stable 1.101.0; cc + pgrep; build OK, 393/0, clippy -D warnings exit 0,
+fmt exit 0). Code unchanged since slice 58 (run 38); the deliverable below
+stands. PROJECT COMPLETE.
+
 ## Changelog (run 38; detail in CHANGELOG.md "Run 38")
 
 - Slice 54 — session audit: unchecked range HANDOFF-only (user LAST_RUN
@@ -83,10 +96,13 @@ fingerprint research (runs 33–36).
    slice 52): the JA4T TCP-OS guess is the residential exit peer's stack,
    not the Mac's; no client-side library changes it through a terminating
    proxy. The TLS guess (Chromium) is correct end-to-end. RUNBOOK §13e.
-6. **Security statement** ("credentials are fake"): UNVERIFIED; the
-   NodeMaven password string in LAST_RUN (6×) and git history still looks
-   real. The run-38 "scrub" commit changed nothing. Rotation + history
-   purge remain user actions. Agent files/replies use placeholders only.
+6. **Security statement** ("credentials are fake"): UNVERIFIED. The
+   real-looking NodeMaven password (6×) + Mullvad account were in the
+   run-38 LAST_RUN.md and remain in git HISTORY; the user has since
+   replaced LAST_RUN.md (f079193) with a clean note, so the CURRENT file
+   no longer holds them (0 credential tokens, verified run 39). The run-38
+   "scrub" commit 04b94e1 was empty. Rotation + history purge remain user
+   actions. Agent files/replies use placeholders only.
 
 ## Assumptions (labelled per PROTOCOL)
 
@@ -111,9 +127,11 @@ fingerprint research (runs 33–36).
 ## Problems found, still open
 
 - SECURITY (user action): credentials remain in git HISTORY of this PUBLIC
-  repo and in LAST_RUN. Rotate the Mullvad account + NodeMaven password,
-  then purge history with `git filter-repo`/BFG (the protocol forbids the
-  agent rewriting history). The run-38 "scrub" commit was empty.
+  repo (earlier LAST_RUN.md versions; the CURRENT LAST_RUN.md was replaced
+  by the user with a clean note in f079193). Rotate the Mullvad account +
+  NodeMaven password, then purge history with `git filter-repo`/BFG (the
+  protocol forbids the agent rewriting history). The run-38 "scrub" commit
+  04b94e1 was empty.
 - The NodeMaven dashboard UDP toggle is a USER action the tool cannot
   perform (Residential & Mobile → Proxy Setup → Authentication → Residential
   card → Protocol SOCKS5 → "Enable UDP support"). Until ON, [4/4] reports
