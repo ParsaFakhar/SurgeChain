@@ -1,8 +1,45 @@
-# STATE — Run 38
+# STATE — Run 39
 
 Project: SurgeChain, Rust CLI (crate 2.3.0). Chain: app → Surge VIF →
 NodeMaven SOCKS5 residential (UK/BT) → Mullvad WireGuard → udp2tcp shim →
 relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
+
+## Session-start audit (run 39)
+
+- Last `done:` = aaa5628 (slice 61, run-38 final write-up, PROJECT COMPLETE).
+  Unchecked range aaa5628..HEAD = f079193 ONLY — the user replaced
+  LAST_RUN.md (the 511-line field transcript that carried the real-looking
+  NodeMaven password + Mullvad account) with a 230-byte note granting full
+  authority to resolve the conflicting md notes left by the last two runs.
+  HANDOFF-only, user-owned → no code to repair; code identical to the
+  run-38 verified tree (slices 1–61 DONE, no TODO/IN PROGRESS markers).
+- Baseline re-run this run (fresh sandbox, rustup stable 1.101.0; cc +
+  pgrep present): build OK, **393/0**, clippy -D warnings exit 0, fmt
+  exit 0 — green BEFORE any change. CONFIRMS the run-38 COMPLETE claim.
+- LAST_RUN demand (2027-01-01): "resolve the contradiction and conflict on
+  the md files on your own, full authority." → slice 62 (docs-only
+  reconciliation). Concrete conflicts found:
+  (1) STATE NEXT ACTION carried a STALE duplicate "Outstanding USER actions
+      (unchanged): … TEST_PLAN A–M … 35ca652" paragraph (a run-37 leftover)
+      beside the current A–N / 393 one → remove the duplicate.
+  (2) "NodeMaven password still in LAST_RUN" (STATE NEXT ACTION + FINAL
+      root-cause #6 / open-problems) is now STALE: the user's f079193
+      replacement made the CURRENT LAST_RUN.md clean (0 credential tokens,
+      verified by scan). The secrets remain only in git HISTORY (earlier
+      LAST_RUN versions) → rotation + history purge stay USER actions;
+      wording corrected to "history only; current LAST_RUN clean."
+  (3) SOURCES run-38 audit row (dated 2026-12-30) said "password present in
+      LAST_RUN (6×)" — accurate THEN; left as a dated historical record,
+      superseded by a new run-39 row (current LAST_RUN clean).
+- Historical run-38 audit lines "NEXT ACTION: slice 55 / stays slice 56"
+  are a dated record of that run's start, NOT the current NEXT ACTION; the
+  authoritative NEXT ACTION (below) is PROJECT COMPLETE. Left intact.
+- SECURITY: agent files/replies use placeholders only; no secret copied.
+  The current LAST_RUN.md is clean; git history still holds the old
+  NodeMaven password + Mullvad account (rotate + purge = USER action).
+- NEXT ACTION: PROJECT COMPLETE (run 39). Slice 62 = this reconciliation.
+  Outstanding USER actions unchanged: macOS build + TEST_PLAN A–N, NodeMaven
+  UDP toggle, credential rotation + history purge.
 
 ## Session-start audit (run 38)
 
@@ -756,6 +793,14 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     build OK, 393/0, clippy -D warnings exit 0, fmt exit 0 (stable 1.101.0);
     no code changed since slice 58. NO binary deliverable (user builds on
     macOS); exact commands in FINAL.md + the chat reply. PROJECT COMPLETE.
+62. IN PROGRESS (run 39; docs-only reconciliation demanded by LAST_RUN
+    2027-01-01) — resolve the stale/conflicting md notes: remove the
+    duplicate A–M USER-actions paragraph in NEXT ACTION; correct the
+    "password still in LAST_RUN" wording (current LAST_RUN clean after the
+    user's f079193 replacement; secrets remain in git history only); add a
+    run-39 SOURCES audit row + a FINAL run-39 note. No code changed; baseline
+    re-verified green (393/0, clippy/fmt exit 0). Files: HANDOFF/STATE.md,
+    HANDOFF/FINAL.md, HANDOFF/SOURCES.md.
 
 ## NEXT ACTION
 
@@ -783,6 +828,11 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profil
 cd project
 cargo build --release && cargo test --release && cargo clippy --all-targets -- -D warnings && cargo fmt --check
 ```
+Run 39: fresh sandbox — rustup stable 1.101.0; cc + pgrep present. Unchecked
+range HANDOFF-only (user LAST_RUN replacement f079193, a clean 230-byte
+note); code identical to run 38. Baseline re-run green BEFORE any change
+(build OK, 393/0, clippy -D warnings exit 0, fmt exit 0). Docs-only
+reconciliation (slice 62); no code changed.
 Run 38: fresh sandbox — rustup stable 1.101.0; cc + pgrep present; 8 GB /
 4 cores. Unchecked range HANDOFF-only (user LAST_RUN rewrite + an empty
 "scrub" commit); code identical to run 37. Baseline re-run green BEFORE
