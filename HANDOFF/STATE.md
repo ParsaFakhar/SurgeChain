@@ -793,32 +793,34 @@ relay TCP 443/80/5001. Repo github.com/ParsaFakhar/SurgeChain, branch `main`.
     build OK, 393/0, clippy -D warnings exit 0, fmt exit 0 (stable 1.101.0);
     no code changed since slice 58. NO binary deliverable (user builds on
     macOS); exact commands in FINAL.md + the chat reply. PROJECT COMPLETE.
-62. IN PROGRESS (run 39; docs-only reconciliation demanded by LAST_RUN
-    2027-01-01) — resolve the stale/conflicting md notes: remove the
-    duplicate A–M USER-actions paragraph in NEXT ACTION; correct the
-    "password still in LAST_RUN" wording (current LAST_RUN clean after the
-    user's f079193 replacement; secrets remain in git history only); add a
-    run-39 SOURCES audit row + a FINAL run-39 note. No code changed; baseline
-    re-verified green (393/0, clippy/fmt exit 0). Files: HANDOFF/STATE.md,
+62. DONE (run 39; docs-only reconciliation demanded by LAST_RUN 2027-01-01;
+    checks green on the unchanged code: build OK, 393/0, clippy -D warnings
+    exit 0, fmt exit 0, stable 1.101.0) — resolved the stale/conflicting md
+    notes: removed the duplicate A–M USER-actions paragraph in NEXT ACTION
+    (a run-37 leftover contradicting the current A–N/393); corrected the
+    "password still in LAST_RUN" wording in STATE + FINAL (the CURRENT
+    LAST_RUN.md is clean after the user's f079193 replacement — 0 credential
+    tokens verified; the NodeMaven password + Mullvad account remain in git
+    HISTORY only → rotate + purge stay USER actions); added a run-39 SOURCES
+    audit row (the run-38 row kept as a dated record) + a FINAL run-39
+    addendum. No code changed since slice 58. Files: HANDOFF/STATE.md,
     HANDOFF/FINAL.md, HANDOFF/SOURCES.md.
 
 ## NEXT ACTION
 
-PROJECT COMPLETE (run 38, slice 61). All slices 1–61 DONE; checks green on
-the final tree (build OK, 393/0, clippy -D warnings clean, fmt clean, stable
-1.101.0). Nothing left for the agent unless the user reopens with new field
-results.
+PROJECT COMPLETE (run 39, slice 62 reconciliation; code unchanged since
+slice 58 / run 38). All slices 1–62 DONE; checks green on the final tree
+(build OK, 393/0, clippy -D warnings clean, fmt clean, stable 1.101.0).
+Nothing left for the agent unless the user reopens with new field results.
 Outstanding USER actions: macOS build + TEST_PLAN A–N (expect 393 on macOS
 too — the field's failing install test is fixed), RUNBOOK §12b checklist,
 NodeMaven dashboard "Enable UDP support" toggle, credential rotation +
-history purge (the run-38 "scrub" commit 04b94e1 was EMPTY; the NodeMaven
-password is still in LAST_RUN + history). Exact pull/build/install/run
-commands (incl. the full --proxy HTTP form) are in FINAL.md + the run-38
-chat reply.
-Outstanding USER actions (unchanged): macOS build + TEST_PLAN A–M,
-NodeMaven dashboard "Enable UDP support" toggle, credential rotation +
-history purge (35ca652 — the run-38 "scrub" commit was empty; the
-NodeMaven password is still in LAST_RUN and history).
+history purge. The CURRENT LAST_RUN.md is clean (the user replaced it in
+f079193 with a 230-byte note); the NodeMaven password + Mullvad account
+remain only in git HISTORY (earlier LAST_RUN versions) — rotate both, then
+purge history (the run-38 "scrub" commit 04b94e1 was EMPTY). Exact
+pull/build/install/run commands (incl. the full --proxy HTTP form) are in
+FINAL.md.
 
 ## How to check (fresh sandbox)
 
